@@ -65,15 +65,11 @@ def on_message(message, data):
     bytes_to_read = min(len(data), PREVIEW_LEN)
     preview_data = data[:bytes_to_read]
     hex_string = "".join(f"{b:02x}" for b in preview_data)
-    ascii_string = "".join(
-        chr(b) if 32 <= b <= 126 else "." for b in preview_data
-    )
+    ascii_string = "".join(chr(b) if 32 <= b <= 126 else "." for b in preview_data)
 
     log(f"복호화 데이터 수신 ({len(data)} bytes)", Fore.CYAN)
-    log(f"복호화 데이터 HEX   : {hex_string}"
-        f"{'...' if len(data) > PREVIEW_LEN else ''}", Fore.CYAN)
-    log(f"복호화 데이터 ASCII : {ascii_string}"
-        f"{'...' if len(data) > PREVIEW_LEN else ''}", Fore.CYAN)
+    log(f"복호화 데이터 HEX   : {hex_string}" f"{'...' if len(data) > PREVIEW_LEN else ''}", Fore.CYAN)
+    log(f"복호화 데이터 ASCII : {ascii_string}" f"{'...' if len(data) > PREVIEW_LEN else ''}", Fore.CYAN)
 
     if has_pdf_header(data):
         saved_path = save_pdf(data)
@@ -95,14 +91,12 @@ def load_hook_script(path: str) -> str:
 
 
 def main():
-    log(f"{TARGET_PROCESS_NAME} 후킹 시작", Fore.LIGHTMAGENTA_EX)
-
     pid = find_pid_by_name(TARGET_PROCESS_NAME)
     if pid is None:
         log(f"'{TARGET_PROCESS_NAME}' 프로세스를 찾을 수 없습니다.", Fore.RED)
         sys.exit(1)
 
-    log(f"PID: {pid}", Fore.LIGHTBLUE_EX)
+    log(f"{TARGET_PROCESS_NAME} (PID: {pid}) 후킹 시작", Fore.LIGHTGREEN_EX)
 
     script_code = load_hook_script(HOOK_SCRIPT_PATH)
 
