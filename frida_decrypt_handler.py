@@ -1,26 +1,27 @@
-import frida
 import os
 import sys
-import subprocess
-from datetime import datetime
-from io import BytesIO
 import uuid
+import frida
 import pikepdf
+import subprocess
+from io import BytesIO
+from datetime import datetime
+
 from colorama import Fore, Style, init
 
 init(autoreset=True)
 
-# 색상 출력용 로그 함수
+# 출력용 상수
 TIME_COLOR = Fore.LIGHTBLACK_EX
-
-def log(msg: str, color: str = Fore.WHITE):
-    timestamp = datetime.now().strftime("%H:%M:%S")
-    print(f"{TIME_COLOR}[{timestamp}] {color}{msg}{Style.RESET_ALL}")
-
 TARGET_PROCESS_NAME = "YES24_eBook"
 HOOK_SCRIPT_PATH = "hook.js"
 OUTPUT_DIR = "decrypted"
 PREVIEW_LEN = 32  # 미리보기 출력 길이 (바이트 단위)
+
+
+def log(msg: str, color: str = Fore.WHITE):
+    timestamp = datetime.now().strftime("%H:%M:%S")
+    print(f"{TIME_COLOR}[{timestamp}] {color}{msg}{Style.RESET_ALL}")
 
 
 def find_pid_by_name(name: str) -> int | None:
@@ -61,16 +62,19 @@ def on_message(message, data):
     if message["payload"].get("event") != "decrypted_data" or not data:
         return
 
-    # 미리보기 출력
     bytes_to_read = min(len(data), PREVIEW_LEN)
     preview_data = data[:bytes_to_read]
     hex_string = "".join(f"{b:02x}" for b in preview_data)
-    ascii_string = "".join(chr(b) if 32 <= b <= 126 else "." for b in preview_data)
+    ascii_string = "".join(
+        chr(b) if 32 <= b <= 126 else "." for b in preview_data
+    )
 
     log(f"복호화 데이터 수신 ({len(data)} bytes)", Fore.CYAN)
-    log(f"복호화 데이터 HEX   : {hex_string}{'...' if len(data) > PREVIEW_LEN else ''}", Fore.CYAN)
-    log(f"복호화 데이터 ASCII : {ascii_string}{'...' if len(data) > PREVIEW_LEN else ''}", Fore.CYAN)
-    
+    log(f"복호화 데이터 HEX   : {hex_string}"
+        f"{'...' if len(data) > PREVIEW_LEN else ''}", Fore.CYAN)
+    log(f"복호화 데이터 ASCII : {ascii_string}"
+        f"{'...' if len(data) > PREVIEW_LEN else ''}", Fore.CYAN)
+
     if has_pdf_header(data):
         saved_path = save_pdf(data)
         if saved_path:
