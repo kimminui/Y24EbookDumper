@@ -1,7 +1,3 @@
-/*
- * EVP_DecryptUpdate 핸들러 - 감지만 수행, 처리는 Python에서
- */
-
 try {
     var framework = Module.load("/Applications/YES24_eBook.app/Contents/Frameworks/UnDrmClientFramework.framework/Versions/A/UnDrmClientFramework");
     var addr = framework.getExportByName("EVP_DecryptUpdate");
