@@ -24,5 +24,5 @@ cp Info.plist "$APP/Contents/Info.plist"
 plutil -replace Y24Project -string "$(cd .. && pwd)" "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
 touch "$APP"   # so that Finder and the Dock read the icon again
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
+[ -n "${NO_REGISTER:-}" ] || /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
 echo "$(pwd)/$APP"
