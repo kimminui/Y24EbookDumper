@@ -18,7 +18,7 @@ struct Pane: View {
                 if !facts.isEmpty { Text(facts).foregroundStyle(Ink.sub).padding(.top, 2).lineLimit(2) }
                 if !book.isLive, !book.lacks.isEmpty {
                     Text("덜 받은 책입니다. 빠진 것: \(book.lacks)").fontWeight(.medium).padding(.top, 6).fixedSize(horizontal: false, vertical: true)
-                    Text("채우려면 뷰어를 연결하고 처음부터 다시 읽어야 합니다.").font(.system(size: 12)).foregroundStyle(Ink.sub).padding(.top, 1).fixedSize(horizontal: false, vertical: true)
+                    Text("채우려면 뷰어를 연결한 뒤 책을 닫았다가 다시 열어 주세요. 이미지는 책을 열 때 한꺼번에 들어옵니다.").font(.system(size: 12)).foregroundStyle(Ink.sub).padding(.top, 1).fixedSize(horizontal: false, vertical: true)
                 }
                 if !book.isLive { buttons.padding(.top, 14) }
             }.padding(.horizontal, 20).padding(.top, 18)

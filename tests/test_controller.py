@@ -3,6 +3,7 @@
 from io import BytesIO
 from pathlib import Path
 import tempfile
+from threading import Event
 import time
 import unittest
 from unittest.mock import patch
@@ -234,6 +235,36 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(records[0]["end_reason"], "queue_overflow")
         self.assertFalse(records[0]["sequence_valid"])
         self.assertEqual((capture.directory / records[0]["file"]).read_bytes(), b"kept")
+
+    def test_pictures_arriving_at_once_during_analysis_are_all_kept(self):
+        # Opening a book sends hundreds of pictures while the worker is busy analyzing.
+        busy, go_on = Event(), Event()
+        original = self.controller._analyzer.analyze
+        def analyze(*args, **kwargs):
+            busy.set()
+            go_on.wait(10)
+            return original(*args, **kwargs)
+        self.controller._analyzer.analyze = analyze
+        self.start()
+        self.resource(data=b"first")
+        self.assertTrue(busy.wait(5))
+        for number in range(400):
+            self.resource(data=b"%06d" % number, operation=f"picture-{number}")
+        go_on.set()
+        self.controller.stop()
+        self.until(lambda events: any(e.get("state") == "stopped" for e in events))
+        records = self.controller._capture.snapshot_resources()
+        self.assertEqual(len(records), 401)
+        self.assertTrue(all(r["sequence_valid"] for r in records))
+        self.assertFalse(any("처리 큐" in e.get("message", "") for e in self.events))
+
+    def test_data_beyond_the_memory_limit_is_reported_not_silently_dropped(self):
+        self.start()
+        with patch("core.controller.MAX_QUEUED_BYTES", 3):
+            self.resource(data=b"too much")
+        self.until(lambda events: any("처리 큐" in e.get("message", "") for e in events))
+        capture = self.controller._capture
+        self.assertEqual([r for r in capture.snapshot_resources() if r["end_reason"] == "final_success"] if capture else [], [])
 
     def test_source_inventory_refreshes_without_new_chunks_and_pauses_when_disabled(self):
         calls = []

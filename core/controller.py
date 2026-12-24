@@ -13,6 +13,12 @@ from utils.diagnostics import DiagnosticCapture
 from utils.epub import NotReady, build_epub
 
 
+# The viewer decrypts every picture of a book within a third of a second of opening it, and never again while pages
+# are turned: 286 pictures, 120 MB and over a thousand messages for one book. Whatever is refused here is lost until the
+# book is opened again, so the limit only guards against running out of memory.
+MAX_QUEUED_BYTES = 2 * 1024 ** 3
+
+
 class CaptureController:
     def __init__(self, transport_factory=FridaTransport, analyzer=None, idle_seconds=3, metadata_poll_seconds=3):
         self._factory = transport_factory
@@ -122,7 +128,7 @@ class CaptureController:
         with self._byte_lock:
             # The legacy PDF path accepts a whole buffer of any size. Apply
             # the streaming queue budget only to EPUB; never truncate a PDF.
-            if is_stream and not is_pdf and (self._queued_bytes + size > 64 * 1024 * 1024 or self._messages.qsize() >= 256):
+            if is_stream and not is_pdf and self._queued_bytes + size > MAX_QUEUED_BYTES:
                 payload = payload if isinstance(payload, dict) else {}
                 key = (token, payload.get("operation_id"), payload.get("feature_epoch"))
                 if key not in self._overflow_seen:
@@ -308,7 +314,7 @@ class CaptureController:
                 or (operation, epoch) in self._tainted):
             return
         self._tainted.add((operation, epoch))
-        self._log("EPUB", "처리 큐가 가득 찼습니다. 영향받은 수집은 오류로 표시하고 원본 조각을 보존합니다.", "ERROR")
+        self._log("EPUB", "처리 큐가 가득 차서 일부를 받지 못했습니다. 뷰어에서 책을 닫았다가 다시 열어 주세요.", "ERROR")
         if self._capture and operation in self._capture.snapshot_loading():
             self._capture.receive({"event": "decryption_end", "operation_id": operation,
                                    "success": False, "reason": "queue_overflow",
