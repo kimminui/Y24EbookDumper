@@ -16,8 +16,3 @@ def save_bytes_to_pdf(data: bytes, output_dir: str) -> str | None:
         pdf.save(path)
 
     return path
-
-
-def load_hook_script(path: str) -> str:
-    with open(path, "r") as f:
-        return f.read()

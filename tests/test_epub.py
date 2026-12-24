@@ -1,0 +1,236 @@
+from io import BytesIO
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import struct
+from threading import Event
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from PIL import Image
+from lxml import etree as ET
+
+from utils.diagnostics import DiagnosticCapture
+from utils.epub import NotReady, build_epub
+from utils.epub_live import LiveEpubExporter
+
+
+def xhtml(body, heading=""):
+    return ('<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>' + heading + '</title><link rel="stylesheet" href="../Styles/book.css"/></head><body>' + body + '</body></html>').encode()
+
+
+def ncx(title="Test book"):
+    return ('<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><docTitle><text>' + title + '</text></docTitle><navMap><navPoint id="p1"><navLabel><text>Chapter one</text></navLabel><content src="Text/chapter.xhtml"/></navPoint><navPoint id="p2"><navLabel><text>Notes</text></navLabel><content src="Text/notes.xhtml"/></navPoint></navMap></ncx>').encode()
+
+
+def store(capture, number, data):
+    operation = f"context:{number}"
+    capture.receive({"event": "decrypted_data", "operation_id": operation, "context": "ctx", "stage": "update", "chunk_index": 1, "size": len(data), "started_at_init": False}, data)
+    # Live captures may miss Init; content can still be structurally valid.
+    return capture.receive({"event": "decryption_end", "operation_id": operation, "context": "ctx", "success": True, "reason": "final_success", "chunks": 1})
+
+
+class EpubTests(unittest.TestCase):
+    def test_source_opf_matches_out_of_order_images_and_sets_cover_and_spine(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            capture = DiagnosticCapture(root / "captures")
+            book_root = root / "viewer-books"
+            source = book_root / "book" / "OEBPS"
+            (source / "Text").mkdir(parents=True)
+            (source / "Images").mkdir()
+            cover_doc = xhtml('<h1>Cover</h1><img src="../Images/cover.jpg"/>')
+            chapter_doc = xhtml('<h1>Chapter one</h1><img src="../Images/line.jpg"/>')
+            (source / "Text/cover.xhtml").write_bytes(cover_doc)
+            (source / "Text/chapter.xhtml").write_bytes(chapter_doc)
+            pictures = []
+            for size, color in [((100, 2), "gray"), ((200, 300), "red")]:
+                buffer = BytesIO()
+                Image.new("RGB", size, color).save(buffer, format="JPEG")
+                pictures.append(buffer.getvalue())
+            self.assertNotEqual(len(pictures[0]), len(pictures[1]))
+            for name, data in zip(("line.jpg", "cover.jpg"), pictures):
+                cipher_size = (len(data) // 16 + 1) * 16
+                (source / "Images" / name).write_bytes(struct.pack("<II", len(data), cipher_size) + b"\0" * (24 + cipher_size))
+            (source / "content.opf").write_text('''<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Test book</dc:title><dc:language>ko</dc:language><meta name="cover" content="ci"/></metadata><manifest><item id="cover" href="Text/cover.xhtml" media-type="application/xhtml+xml"/><item id="chapter" href="Text/chapter.xhtml" media-type="application/xhtml+xml"/><item id="ci" href="Images/cover.jpg" media-type="image/jpeg"/><item id="line" href="Images/line.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="cover"/><itemref idref="chapter"/></spine></package>''')
+            # Capture the line image before the cover; capture the chapter before
+            # its cover page. The source index must win over both sequences.
+            for index, data in enumerate([pictures[0], pictures[1], ncx(), chapter_doc, cover_doc]):
+                store(capture, index, data)
+            report = build_epub(capture.directory, root / "output", book_root=book_root)
+            self.assertEqual(report["cover_method"], "source_opf")
+            self.assertEqual(report["reading_order"], "source_spine")
+            self.assertEqual(report["missing_spine"], [])
+            with ZipFile(report["output"]) as archive:
+                package = ET.fromstring(archive.read("OEBPS/content.opf"))
+                cover = package.xpath('//*[local-name()="item" and @properties="cover-image"]')[0]
+                self.assertEqual(archive.read("OEBPS/" + cover.get("href")), pictures[1])
+                self.assertEqual(package.xpath('//*[local-name()="meta" and @name="cover"]/@content'), [cover.get("id")])
+                items = {el.get("id"): el.get("href") for el in package.xpath('//*[local-name()="manifest"]/*')}
+                first = package.xpath('//*[local-name()="spine"]/*/@idref')[0]
+                self.assertEqual(items[first], "Text/capture-0002.xhtml")
+            self.assertTrue((capture.directory / "source-structure.json").exists())
+            # Same size and a matching old navigation label cannot override a
+            # known mismatch with the source's clear bytes.
+            changed_chapter = chapter_doc.replace(b"Chapter one", b"Changed one")
+            self.assertEqual(len(changed_chapter), len(chapter_doc))
+            (source / "Text/chapter.xhtml").write_bytes(changed_chapter)
+            report = build_epub(capture.directory, root / "output", book_root=book_root)
+            self.assertFalse(any(mapping["original"] == "Text/chapter.xhtml"
+                                 for mapping in report["inferred_mappings"]))
+            self.assertIn("Text/chapter.xhtml", report["missing_spine"])
+
+    def test_navigation_images_entities_backlinks_and_deduplication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            output = Path(directory) / "output"
+            picture = BytesIO()
+            Image.new("RGB", (2, 2), "red").save(picture, format="JPEG")
+            payloads = [picture.getvalue(), b'@charset "UTF-8"; body {margin: 0;}', ncx(),
+                        xhtml('<h1>Chapter one</h1><p id="back">hello&nbsp;world</p><img src="../Images/front.jpg"/><a href="notes.xhtml#note">note</a>'),
+                        xhtml('<h1>Notes</h1><p id="note">note</p><a href="chapter.xhtml#back">back</a>')]
+            for index, data in enumerate(payloads + [payloads[-2]]):
+                store(capture, index, data)
+            report = build_epub(capture.directory, output)
+            self.assertEqual(report["documents"], 2)
+            self.assertEqual(report["images"], 1)
+            self.assertEqual(report["missing_references"], [])
+            self.assertEqual(report["missing_navigation"], [])
+            with ZipFile(report["output"]) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertEqual(archive.infolist()[0].filename, "mimetype")
+                self.assertEqual(archive.infolist()[0].compress_type, 0)
+                body = ET.fromstring(archive.read("OEBPS/Text/capture-0001.xhtml"))
+                self.assertIn("hello\u00a0world", "".join(body.itertext()))
+                self.assertEqual(body.xpath('//*[local-name()="a"]/@href'), ["capture-0002.xhtml#note"])
+                image_path = body.xpath('//*[local-name()="img"]/@src')[0]
+                self.assertEqual(archive.read("OEBPS/" + str(Path("Text") / image_path).replace("Text/../", "")), picture.getvalue())
+
+    def test_partial_snapshot_reports_missing_resources_without_fabricating_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            store(capture, 0, ncx())
+            store(capture, 1, xhtml('<h1>Chapter one</h1><p>captured text</p><img src="../Images/missing.jpg"/>'))
+            report = build_epub(capture.directory, Path(directory) / "output")
+            self.assertEqual(report["documents"], 1)
+            self.assertIn("Text/notes.xhtml", report["missing_navigation"])
+            self.assertTrue(report["missing_references"])
+            with ZipFile(report["output"]) as archive:
+                content = archive.read("OEBPS/Text/capture-0001.xhtml").decode()
+                self.assertIn("captured text", content)
+                self.assertIn("이미지 미수집", content)
+                self.assertNotIn('src="../Images/missing.jpg"', content)
+
+    def test_invalid_xhtml_is_reported_and_failed_final_is_not_exported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            store(capture, 0, xhtml('<h1>Good</h1>'))
+            store(capture, 1, b'<?xml version="1.0"?><html>truncated')
+            record = store(capture, 2, xhtml('<h1>Failed</h1>'))
+            records = capture.snapshot_resources()
+            records[-1]["end_reason"] = "final_failed"
+            report = build_epub(capture.directory, Path(directory) / "output", records)
+            self.assertEqual(report["documents"], 1)
+            self.assertEqual(len(report["skipped"]), 1)
+
+    def test_two_books_are_not_silently_combined(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            store(capture, 0, xhtml('<h1>Text</h1>'))
+            store(capture, 1, ncx("Book A"))
+            store(capture, 2, ncx("Book B"))
+            with self.assertRaises(NotReady):
+                build_epub(capture.directory, Path(directory) / "output")
+
+    def test_integrity_mismatch_preserves_previous_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            record = store(capture, 0, xhtml('<h1>Text</h1>'))
+            report = build_epub(capture.directory, Path(directory) / "output")
+            previous = Path(report["output"]).read_bytes()
+            (capture.directory / record["file"]).write_bytes(b"corrupted")
+            with self.assertRaises(ValueError):
+                build_epub(capture.directory, Path(directory) / "output")
+            self.assertEqual(Path(report["output"]).read_bytes(), previous)
+
+    def test_live_exporter_flushes_on_close_and_ignores_duplicate_notifications(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            record = store(capture, 0, xhtml('<h1>Text</h1>'))
+            exporter = LiveEpubExporter(capture, Path(directory) / "output", idle_seconds=60)
+            exporter.notify(record)
+            exporter.notify(record)
+            capture.close()
+            exporter.close()
+            report_path = next((Path(directory) / "output").glob("*.report.json"))
+            report = json.loads(report_path.read_text())
+            self.assertEqual(report["documents"], 1)
+            self.assertTrue(Path(report["output"]).exists())
+
+    def test_title_arrival_renames_open_capture_and_retires_temporary_epub(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(Path(directory) / "captures")
+            output = Path(directory) / "output"
+            store(capture, 0, xhtml('<h1>Chapter one</h1>'))
+            first = build_epub(capture.directory, output)
+            with ZipFile(first["output"]) as archive:
+                first_id = ET.fromstring(archive.read("OEBPS/content.opf")).xpath('string(//*[local-name()="identifier"])')
+            # Keep a second operation open while the title arrives and the
+            # directory is moved; subsequent bytes must go to the new folder.
+            capture.receive({"event": "decrypted_data", "operation_id": "pending", "context": "ctx", "stage": "update", "chunk_index": 1, "size": 3}, b"one")
+            old_directory = capture.directory
+            store(capture, 1, ncx())
+            capture.apply_book_title()
+            self.assertEqual(capture.directory.name, "Test book")
+            self.assertFalse(old_directory.exists())
+            capture.receive({"event": "decrypted_data", "operation_id": "pending", "context": "ctx", "stage": "final", "chunk_index": 2, "size": 3}, b"two")
+            saved = capture.receive({"event": "decryption_end", "operation_id": "pending", "context": "ctx", "success": True, "reason": "final_success", "chunks": 2})
+            self.assertEqual((capture.directory / saved["file"]).read_bytes(), b"onetwo")
+            second = build_epub(capture.directory, output)
+            self.assertEqual(Path(second["output"]).name, "Test book.epub")
+            self.assertFalse(Path(first["output"]).exists())
+            self.assertEqual(second["session_id"], first["session_id"])
+            with ZipFile(second["output"]) as archive:
+                second_id = ET.fromstring(archive.read("OEBPS/content.opf")).xpath('string(//*[local-name()="identifier"])')
+            self.assertEqual(second_id, first_id)
+
+    def test_live_exporter_writes_after_idle_and_updates_when_more_content_arrives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            first = store(capture, 0, xhtml('<h1>First</h1>'))
+            written = Event()
+            reports = []
+
+            def export(*args):
+                result = build_epub(*args)
+                reports.append(result)
+                written.set()
+                return result
+
+            with patch("utils.epub_live.build_epub", side_effect=export):
+                exporter = LiveEpubExporter(capture, Path(directory) / "output", idle_seconds=0.02)
+                try:
+                    exporter.notify(first)
+                    self.assertTrue(written.wait(3))
+                    self.assertEqual(reports[-1]["documents"], 1)
+                    written.clear()
+                    second = store(capture, 1, xhtml('<h1>Second</h1>'))
+                    exporter.notify(second)
+                    self.assertTrue(written.wait(3))
+                    self.assertEqual(reports[-1]["documents"], 2)
+                    self.assertEqual(reports[0]["output"], reports[-1]["output"])
+                    written.clear()
+                    title = store(capture, 2, ncx())
+                    exporter.notify(title)
+                    self.assertTrue(written.wait(3))
+                    self.assertEqual(capture.directory.name, "Test book")
+                    self.assertEqual(Path(reports[-1]["output"]).name, "Test book.epub")
+                    self.assertFalse(Path(reports[0]["output"]).exists())
+                finally:
+                    capture.close()
+                    exporter.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

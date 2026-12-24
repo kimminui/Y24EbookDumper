@@ -1,0 +1,302 @@
+import PDFKit
+import AppKit
+import Foundation
+import Testing
+@testable import Y24Kit
+
+/// Writes a ZIP with uncompressed or deflated members through the system's own tool.
+private func epub(_ files: [String: String], in dir: URL, name: String = "가.epub") throws -> URL {
+    let root = dir.appending(path: UUID().uuidString)
+    for (path, text) in files {
+        let u = root.appending(path: path)
+        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: u)
+    }
+    let out = dir.appending(path: name), p = Process()
+    p.executableURL = URL(filePath: "/usr/bin/zip"); p.currentDirectoryURL = root; p.arguments = ["-qr", out.path, "."]
+    try p.run(); p.waitUntilExit()
+    return out
+}
+private func folder() throws -> URL {
+    let u = FileManager.default.temporaryDirectory.appending(path: "seoga-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+    return u
+}
+private let container = #"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#
+private let long = String(repeating: "글자 ", count: 2000)
+private let files = [
+    "mimetype": "application/epub+zip", "META-INF/container.xml": container,
+    "OEBPS/content.opf": """
+    <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>가 나</dc:title><dc:creator>다</dc:creator><meta name="cover" content="c"/></metadata>
+    <manifest><item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="a" href="Text/a%20b.xhtml" media-type="application/xhtml+xml"/>
+    <item id="b" href="Text/b.xhtml" media-type="application/xhtml+xml"/><item id="x" href="Text/x.xhtml" media-type="application/xhtml+xml"/><item id="c" href="Images/c.jpg" media-type="image/jpeg"/></manifest>
+    <spine><itemref idref="b"/><itemref idref="a"/><itemref idref="x"/></spine></package>
+    """,
+    "OEBPS/nav.xhtml": #"<html xmlns="http://www.w3.org/1999/xhtml"><body><nav><ol><li><a href="Text/b.xhtml">본문 1</a></li><li><a href="Text/a%20b.xhtml#p">첫 <b>장</b></a></li></ol></nav></body></html>"#,
+    "OEBPS/Text/a b.xhtml": long, "OEBPS/Text/b.xhtml": "짧다", "OEBPS/Images/c.jpg": "no picture",
+]
+
+@Test func anEpubIsReadInItsOwnOrderWithItsOwnTitles() throws {
+    let dir = try folder(), url = try epub(files, in: dir)
+    let b = readBook(SavedFile(url: url, date: .now, size: 1))
+    #expect(b.title == "가 나" && b.creator == "다" && b.problem == nil && b.cover == nil)
+    #expect(b.chapters.map(\.path) == ["OEBPS/Text/b.xhtml", "OEBPS/Text/a b.xhtml", "OEBPS/Text/x.xhtml"])
+    #expect(b.chapters.map { b.name(of: $0) } == ["제목 없음", "첫 장", "제목 없음"])
+    #expect(b.chapters.map(\.status) == ["loaded", "loaded", "missing"])
+    #expect(b.opening?.path == "OEBPS/Text/a b.xhtml")
+    #expect(try b.source.data("OEBPS/Text/a b.xhtml") == Data(long.utf8))
+}
+
+@Test func aDamagedFileIsAProblemNotACrash() throws {
+    let dir = try folder(), whole = try Data(contentsOf: try epub(files, in: dir))
+    let url = dir.appending(path: "나.epub")
+    for n in stride(from: 0, to: whole.count, by: 97) {
+        try whole.prefix(n).write(to: url)
+        #expect(readBook(SavedFile(url: url, date: .now, size: n)).problem != nil)
+        // Any byte may be wrong as well; whatever comes out, it must not trap.
+        var bent = whole; bent[n] ^= 0xff
+        if let z = try? Zip(data: bent) { for name in z.names { _ = try? z.data(name) } }
+    }
+}
+
+@Test func linksStayInsideTheBook() {
+    #expect(resolve("../Images/a%20b.jpg#x", from: "OEBPS/Text/1.xhtml") == "OEBPS/Images/a b.jpg")
+    #expect(resolve("../../../etc/passwd", from: "OEBPS/Text/1.xhtml") == nil)
+    #expect(resolve("https://example.com/a", from: "a") == nil && resolve("#here", from: "a") == nil)
+}
+
+@MainActor private func gathering() -> (AppModel, Shelf) {
+    let m = AppModel(output: URL(filePath: "/nowhere/out"), captures: URL(filePath: "/nowhere/cap")), s = Shelf(model: m)
+    m.connect(); m.apply(.state("running", message: ""))
+    return (m, s)
+}
+private func snapshot(_ loaded: Int, of total: Int) -> CoreEvent {
+    let items = (1...total).map { #"{"path":"\#($0).xhtml","status":"\#($0 <= loaded ? "loaded" : "pending")","group":"document","expected":true,"order":\#($0),"label":"\#($0)장","captured_path":\#($0 <= loaded ? "\"r/\($0).bin\"" : "null")}"# }
+    return decodeEvent(Data(#"{"type":"structure","snapshot":{"title":"가","creator":"나","capture_dir":"/c","known_total":true,"cover":null,"items":[\#(items.joined(separator: ","))]}}"#.utf8))
+}
+private func export(_ got: Int, of total: Int) -> CoreEvent {
+    decodeEvent(Data(#"{"type":"export","report":{"output":"/nowhere/out/a.epub","title":"가","documents":\#(got),"expected_documents":\#(total),"missing_spine":[]}}"#.utf8))
+}
+
+@MainActor @Test func theGatheredBookLeadsTheShelfUntilItIsWhole() {
+    let (m, s) = gathering()
+    #expect(s.books.isEmpty)
+    m.apply(snapshot(2, of: 5)); s.show(.live)
+    #expect(s.books.map(\.id) == ["live"] && s.shownFilter == .live && s.line(for: s.books[0]) == "5개 중 2개 모음")
+    #expect(s.current?.opening?.path == "2.xhtml")            // the newest chapter
+    #expect(s.current?.source == .capture(URL(filePath: "/c"), ["1.xhtml": "r/1.bin", "2.xhtml": "r/2.bin"]))
+    m.apply(snapshot(5, of: 5)); m.apply(export(5, of: 5))
+    #expect(!m.isGathering && s.shownFilter == .all && s.books.isEmpty)
+}
+
+@MainActor @Test func pagesRunOnIntoTheNextChapterAndBack() {
+    let (m, s) = gathering()
+    m.apply(snapshot(3, of: 3)); s.select("live")
+    s.pick(s.current!.chapters[0])
+    s.turn(1); #expect(s.shown(s.current!)?.path == "1.xhtml" && s.page == 0)     // not counted yet
+    s.measured(3, large: false)
+    s.turn(1); s.turn(1); #expect(s.page == 2)
+    s.turn(1); #expect(s.shown(s.current!)?.path == "2.xhtml" && s.page == 0)
+    s.measured(4, large: false)
+    s.turn(-1); s.measured(3, large: false); #expect(s.shown(s.current!)?.path == "1.xhtml" && s.page == 2)
+    #expect(s.canTurn(-1, in: s.current!) && s.canTurn(1, in: s.current!))
+}
+
+@MainActor @Test func enlargingKeepsThePlaceInTheChapter() {
+    let (m, s) = gathering()
+    m.apply(snapshot(3, of: 3)); s.select("live"); s.pick(s.current!.chapters[1]); s.measured(20, large: false)
+    for _ in 0..<10 { s.turn(1) }
+    s.setLarge(true); s.spread = 2; s.measured(8, large: true); #expect(s.page == 4)
+    s.turn(1); #expect(s.page == 6); s.turn(1); #expect(s.shown(s.current!)?.path == "3.xhtml")
+    s.measured(2, large: true); s.turn(-1); s.measured(20, large: false); s.measured(8, large: true); #expect(s.page == 6)
+    s.setLarge(false); #expect(s.page == 15)
+    for _ in 0..<4 { s.turn(1) }
+    #expect(s.page == 19 && s.shown(s.current!)?.path == "2.xhtml")
+}
+
+@MainActor @Test func searchAndTheLackingFilter() {
+    let (m, s) = gathering()
+    m.apply(snapshot(2, of: 12)); s.select("live")
+    let b = s.current!
+    s.query = "12장"; #expect(s.groups(b).flatMap(\.rows).map(\.number) == [12])
+    s.query = ""; s.lackingOnly = true; #expect(s.groups(b).first?.rows.count == 10 && s.groups(b).first?.loaded == 2)
+    s.query = "없는 말"; #expect(s.groups(b).isEmpty)
+}
+
+@MainActor @Test func arrowsMoveAcrossTheShelf() throws {
+    let dir = try folder()
+    for (n, name) in ["a", "b", "c", "d"].enumerated() {
+        let u = dir.appending(path: name + ".pdf"); try Data("x".utf8).write(to: u)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(1000 - n))], ofItemAtPath: u.path)
+    }
+    let m = AppModel(output: dir, captures: dir), s = Shelf(model: m)
+    m.reload(); s.columns = 2
+    #expect(s.key(124) && s.current?.title == "a")
+    #expect(s.key(125) && s.current?.title == "c")
+    #expect(s.key(125) && s.current?.title == "c")
+    #expect(s.key(124) && s.current?.title == "d")
+    #expect(s.key(49) && s.isLarge && s.key(53) && !s.isLarge && !s.key(53))
+}
+
+@MainActor @Test func rebuildingReportsItsResultOrItsFailure() {
+    let m = AppModel(output: URL(filePath: "/nowhere/out"), captures: URL(filePath: "/nowhere/cap"))
+    var answer: (@MainActor @Sendable (CoreEvent) -> Void)?, sent: [String] = [], got: [String] = []
+    m.runTool = { sent.append($0["cmd"] as! String); answer = $1 }
+    let b = Book(id: "x", kind: .epub, title: "가", source: .capture(URL(filePath: "/c"), [:]), capture: URL(filePath: "/c"))
+    m.rebuild(b) { got.append($0) }; m.rebuild(b) { got.append($0) }
+    #expect(sent == ["rebuild"] && m.working != nil)
+    answer?(export(5, of: 5)); #expect(got == ["/nowhere/out/a.epub"] && m.working == nil)
+    m.rebuild(b) { got.append($0) }
+    answer?(.log(time: "", level: "ERROR", feature: "EPUB", message: "작업 실패")); #expect(m.problem == "작업 실패" && m.working == nil)
+}
+
+@MainActor @Test func foldersChangeOnlyWhileDisconnected() {
+    let (m, _) = gathering()
+    m.setFolders(output: URL(filePath: "/other")); #expect(m.output.path == "/nowhere/out")
+    m.apply(.state("stopped", message: "")); m.setFolders(output: URL(filePath: "/other")); #expect(m.output.path == "/other")
+}
+
+@Test func scrollingTurnsPages() {
+    var w = Wheel()
+    // a notched wheel: one page a notch, but a fast spin is held back
+    #expect(w.feed(dx: 0, dy: -1, precise: false, phase: .none, at: 0) == 1)
+    #expect(w.feed(dx: 0, dy: -4, precise: false, phase: .none, at: 0.02) == 0)
+    #expect(w.feed(dx: 0, dy: 1, precise: false, phase: .none, at: 0.5) == -1)
+    // a trackpad: a short swipe with its glide is one page
+    var turns = w.feed(dx: 0, dy: -4, precise: true, phase: .began, at: 1)
+    for n in 1...12 { turns += w.feed(dx: 1, dy: -10, precise: true, phase: .moved, at: 1 + Double(n) * 0.01) }
+    turns += w.feed(dx: 0, dy: 0, precise: true, phase: .ended, at: 1.2)
+    for n in 1...40 { turns += w.feed(dx: 0, dy: -30, precise: true, phase: .none, coasting: true, at: 1.2 + Double(n) * 0.01) }
+    #expect(turns == 1)
+    // sideways, and back
+    _ = w.feed(dx: -5, dy: 0, precise: true, phase: .began, at: 3)
+    #expect(w.feed(dx: -30, dy: 2, precise: true, phase: .moved, at: 3.01) == 1)
+    #expect(w.feed(dx: 40, dy: 2, precise: true, phase: .moved, at: 3.02) == -1)
+}
+
+@MainActor @Test func onlyBooksSinceTheStartAreNew() throws {
+    let dir = try folder(), files = FileManager.default
+    func write(_ n: String) throws -> String { let u = dir.appending(path: n); try Data(n.utf8).write(to: u); return u.path }
+    let old = try write("old.pdf"), m = AppModel(output: dir, captures: dir)
+    m.reload(); #expect(m.saved.map(\.id) == [old] && m.arrived.isEmpty)
+    let new = try write("new.pdf")
+    m.reload(); #expect(m.arrived == [new])
+    m.connect(); m.apply(.state("running", message: "")); m.reload(); #expect(m.arrived == [new])     // a new connection does not end it
+    let renamed = dir.appending(path: "renamed.pdf").path
+    try files.moveItem(atPath: old, toPath: renamed); m.reload(); #expect(m.saved.count == 2 && m.arrived == [new])
+    let next = AppModel(output: dir, captures: dir); next.reload(); #expect(next.saved.count == 2 && next.arrived.isEmpty)
+    // another folder starts afresh
+    let other = try folder(); try Data("x".utf8).write(to: other.appending(path: "there.pdf"))
+    next.setFolders(output: other); #expect(next.saved.count == 1 && next.arrived.isEmpty)
+}
+
+private func pdf(_ u: URL, info: [CFString: String] = [:], xmp: String? = nil) throws {
+    var box = CGRect(x: 0, y: 0, width: 400, height: 600)
+    let c = try #require(CGContext(u as CFURL, mediaBox: &box, info as CFDictionary))
+    if let xmp { c.addDocumentMetadata(Data(xmp.utf8) as CFData) }
+    c.beginPDFPage(nil)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+    ("쪽에 적힌 제목" as NSString).draw(at: NSPoint(x: 40, y: 500))
+    c.endPDFPage(); c.closePDF(); NSGraphicsContext.current = nil
+}
+private let nameless = "0191ca2c-15fe-4890-b53f-fdd97be59a29.pdf"
+
+@MainActor @Test func aPDFIsNamedByItsMetadataOnly() throws {
+    func read(_ name: String = nameless, info: [CFString: String] = [:], xmp: String? = nil) throws -> [String] {
+        let u = try folder().appending(path: name); try pdf(u, info: info, xmp: xmp)
+        let b = readBook(SavedFile(url: u, date: .now, size: 1)); return [b.title, b.creator]
+    }
+    #expect(try read(info: [kCGPDFContextTitle: "가상 문학", kCGPDFContextAuthor: "최사아"]) == ["가상 문학", "최사아"])
+    let x = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">가상 수학</rdf:li></rdf:Alt></dc:title><dc:creator><rdf:Seq><rdf:li>김가나</rdf:li><rdf:li>박마바</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>"#
+    #expect(try read(xmp: x) == ["가상 수학", "김가나, 박마바"])
+    #expect(try read() == ["PDF 책", ""])                                     // the page is not read
+    #expect(try read(info: [kCGPDFContextTitle: "본문_최종.indd", kCGPDFContextAuthor: "User"]) == ["PDF 책", ""])
+    #expect(try read("내 책.pdf", info: [kCGPDFContextTitle: "가상 문학"]) == ["내 책", ""])       // a name someone gave the file stays
+}
+
+@MainActor @Test func theNoticeOfAPDFCarriesItsTitle() async throws {
+    let u = try folder().appending(path: nameless); try pdf(u, info: [kCGPDFContextTitle: "가상 문학"])
+    let m = AppModel(output: u.deletingLastPathComponent(), captures: u.deletingLastPathComponent())
+    var told: [SavedNotice] = []; m.notify = { told.append($0) }
+    m.apply(decodeEvent(try JSONSerialization.data(withJSONObject: ["type": "pdf", "status": "saved", "path": u.path, "name": u.lastPathComponent])))
+    for _ in 0..<100 where told.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(told.map(\.title) == ["가상 문학"])
+}
+
+@MainActor @Test func aSavedPDFIsFiledUnderItsTitle() async throws {
+    let dir = try folder(), m = AppModel(output: dir, captures: dir); m.reload()
+    var told: [String] = []; m.notify = { told.append($0.title) }
+    func event(_ e: [String: String]) throws { m.apply(decodeEvent(try JSONSerialization.data(withJSONObject: e))) }
+    func book(_ t: String, _ a: String = "") throws { try event(["type": "book", "title": t, "author": a]) }
+    var id = 0
+    func save(info: String? = nil, as given: String? = nil) async throws -> Set<String> {
+        id += 1
+        let u = dir.appending(path: given ?? "0191ca2c-15fe-4890-b53f-fdd97be59a\(10 + id).pdf"), n = told.count, before = Set(m.files.map(\.url.lastPathComponent))
+        try pdf(u, info: info.map { [kCGPDFContextTitle: $0] } ?? [:])
+        try event(["type": "pdf", "status": "saved", "path": u.path, "name": u.lastPathComponent])
+        for _ in 0..<200 where told.count == n || m.files.contains(where: { m.details[$0.id] == nil }) { try await Task.sleep(for: .milliseconds(10)) }
+        return Set(m.files.map(\.url.lastPathComponent)).subtracting(before)
+    }
+    func shown(_ name: String) -> [String] { m.saved.filter { $0.url?.lastPathComponent == name }.flatMap { [$0.title, $0.creator] } }
+
+    try book(" 가상/공학: 2판 ", "최사아")
+    #expect(try await save(info: "본문 최종") == ["가상-공학- 2판.pdf"] && shown("가상-공학- 2판.pdf") == ["가상/공학: 2판", "최사아"])
+    let first = try Data(contentsOf: dir.appending(path: "가상-공학- 2판.pdf"))
+    try book("가상/공학: 2판"); #expect(try await save() == ["가상-공학- 2판 (2).pdf"] && shown("가상-공학- 2판 (2).pdf")[0] == "가상/공학: 2판")
+    #expect(try Data(contentsOf: dir.appending(path: "가상-공학- 2판.pdf")) == first)                         // never replaced
+    #expect(try await save(info: "메타 제목") == ["메타 제목.pdf"])                                               // no record of the viewer's, not the last book's
+    #expect(try await save() == ["0191ca2c-15fe-4890-b53f-fdd97be59a14.pdf"])                                // nothing known: as it came
+    try book("가"); try book("나"); #expect(try await save() == ["나.pdf"])                                    // the one opened last
+    #expect(told == ["가상/공학: 2판", "가상/공학: 2판", "메타 제목", "PDF 책", "나"])
+    #expect(m.arrived.count == 5 && m.arrived == Set(m.files.map(\.id)))                                     // all marked NEW
+
+    let mine = dir.appending(path: "내 책.pdf"); try FileManager.default.moveItem(at: dir.appending(path: "가상-공학- 2판.pdf"), to: mine)
+    let b = readBook(SavedFile(url: mine, date: .now, size: 1)); #expect(b.title == "내 책" && b.creator == "최사아")   // a name of one's own wins
+    #expect(fileName(for: "...") == nil && fileName(for: String(repeating: "가", count: 300))!.utf8.count <= 200)
+}
+
+@MainActor @Test func severalBooksAreChosenAndSharedUnderTheirTitles() throws {
+    let dir = try folder(), names = ["0191ca2c-15fe-4890-b53f-fdd97be59a11.pdf", "0191ca2c-15fe-4890-b53f-fdd97be59a12.pdf", "내 책.pdf", "0191ca2c-15fe-4890-b53f-fdd97be59a13.pdf"]
+    for (n, name) in names.enumerated() {
+        let u = dir.appending(path: name); try pdf(u)
+        if n < 2 { BookTag.write(BookName(title: "가상/공학: 1", author: ""), to: u.path) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1e9 - Double(n))], ofItemAtPath: u.path)
+    }
+    let m = AppModel(output: dir, captures: dir), s = Shelf(model: m); m.reload()
+    let b = s.visible; #expect(b.map { $0.url!.lastPathComponent } == names && s.chosen.isEmpty)
+    s.click(b[1]); #expect(s.chosen.map(\.id) == [b[1].id] && s.marked.isEmpty)
+    s.click(b[3], adding: true); #expect(s.chosen.map(\.id) == [b[1].id, b[3].id] && s.current?.id == b[3].id)
+    s.click(b[3], adding: true); #expect(s.chosen.map(\.id) == [b[1].id] && s.marked.isEmpty && s.current?.id == b[1].id)
+    s.click(b[1], adding: true); #expect(s.chosen.map(\.id) == [b[1].id])                  // the last one stays
+    s.click(b[3], through: true); #expect(s.chosen.map(\.id) == b[1...3].map(\.id))
+    #expect(s.key(53) && s.chosen.count == 1 && !s.key(53))                               // esc
+    s.click(b[0], through: true); s.click(b[2]); #expect(s.chosen.map(\.id) == [b[2].id])   // a plain click starts over
+
+    let out = try folder(), read = names.map { readBook(SavedFile(url: dir.appending(path: $0), date: .now, size: 1)) }
+    let sent = try shareFiles(read, in: out)
+    #expect(sent.map(\.lastPathComponent) == ["가상-공학- 1.pdf", "가상-공학- 1 (2).pdf", "내 책.pdf", names[3]] && sent[2] == read[2].url)
+    #expect(try Data(contentsOf: sent[0]) == Data(contentsOf: read[0].url!) && FileManager.default.fileExists(atPath: read[0].url!.path))
+}
+
+@MainActor @Test func aPDFShowsItsOwnContents() throws {
+    let dir = try folder(), u = dir.appending(path: "내 책.pdf"), d = PDFDocument()
+    for n in 0..<6 { let i = NSImage(size: NSSize(width: 40, height: 60)); i.lockFocus(); NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 40, height: 60).fill(); i.unlockFocus(); d.insert(try #require(PDFPage(image: i)), at: n) }
+    let root = PDFOutline()
+    func add(_ t: String, _ page: Int?, to o: PDFOutline) -> PDFOutline {
+        let c = PDFOutline(); c.label = t; if let page { c.destination = PDFDestination(page: d.page(at: page)!, at: .zero) }
+        o.insertChild(c, at: o.numberOfChildren); return c
+    }
+    let one = add("1장\n 처음", 1, to: root); _ = add("1.1 가", 1, to: one); _ = add("1.2 나", 3, to: one); _ = add("부록", nil, to: root); _ = add("2장", 4, to: root)
+    d.outlineRoot = root; #expect(d.write(to: u))
+    let m = AppModel(output: dir, captures: dir), s = Shelf(model: m); m.reload()
+    let b = readBook(m.files[0]); s.select(b.id)
+    let l = s.outline(b)
+    #expect(l.map(\.title) == ["1장 처음", "1.1 가", "1.2 나", "부록", "2장"] && l.map(\.depth) == [0, 1, 1, 0, 0] && l.map(\.page) == [1, 1, 3, nil, 4])
+    #expect(s.chapter(b) == nil)                                                            // the cover comes before the first entry
+    s.go(to: l[0]); #expect(s.page == 1 && s.chapter(b)?.id == 0)                           // the one clicked, though 1.1 starts there too
+    s.go(to: l[2]); #expect(s.page == 3 && s.chapter(b)?.id == 2)
+    s.go(to: l[3]); #expect(s.page == 3)                                                    // leads nowhere
+    s.query = "1."; #expect(s.foundChapters(b).map(\.id) == [1, 2])
+    let plain = dir.appending(path: "목차 없음.pdf"); try pdf(plain)
+    #expect(s.outline(readBook(SavedFile(url: plain, date: .now, size: 1))).isEmpty)
+}

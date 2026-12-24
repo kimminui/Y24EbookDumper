@@ -1,3 +1,7 @@
-.venv
+.venv-1/
+.DS_Store
 **/__pycache__/
 decrypted/
+captures/
+mac/.build/
+mac/서가.app/

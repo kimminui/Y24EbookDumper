@@ -1,23 +1,43 @@
-import sys
 import logging
-import frida
 
 import config
-from utils.process import find_pid_by_name
-from utils.file import has_pdf_header, save_bytes_to_pdf, load_hook_script
+from utils.file import has_pdf_header, save_bytes_to_pdf
 
 _logger = logging.getLogger(__name__)
 
 
-TARGET_PROCESS_NAME = "YES24_eBook"
-HOOK_SCRIPT_PATH = "hooks/yes24.js"
-
-
-def on_message(message: dict, data: bytes | None):
+def on_message(message: dict, data: bytes | None, capture=None, epub_exporter=None, output_dir=None):
+    if message["type"] == "error":
+        _logger.error("후킹 스크립트 오류: %s", message.get("stack", message))
+        return
     if message["type"] != "send":
         return
 
-    if message["payload"].get("event") != "decrypted_data" or not data:
+    payload = message.get("payload")
+    if not isinstance(payload, dict):
+        return
+    if payload.get("event") == "hook_status":
+        _logger.info("후킹 상태: %s", payload.get("message"))
+        return
+    if capture is not None:
+        try:
+            record = capture.receive(payload, data)
+            if record and "decryption_complete" in record:
+                _logger.info("리소스 저장: %s (%s, %d bytes, Final=%d bytes)", record["file"], record["kind"], record["size"], record["final_bytes"])
+                if epub_exporter is not None:
+                    epub_exporter.notify(record)
+                else:
+                    previous = capture.directory
+                    capture.apply_book_title()
+                    if previous != capture.directory:
+                        _logger.info("수집 폴더 이름 변경: %s", capture.directory)
+            elif record:
+                _logger.info("진단 저장: %s (%s, %d bytes)", record["file"], record["kind"], record["size"])
+        except Exception:
+            _logger.exception("진단 데이터 저장 실패")
+        return
+
+    if payload.get("event") != "decrypted_data" or not data:
         return
 
     bytes_to_read = min(len(data), config.PREVIEW_LEN)
@@ -30,37 +50,9 @@ def on_message(message: dict, data: bytes | None):
     _logger.info(f"복호화 데이터 ASCII : {ascii_string}" f"{'...' if len(data) > bytes_to_read else ''}")
 
     if has_pdf_header(data):
-        saved_path = save_bytes_to_pdf(data, config.OUTPUT_DIR)
+        saved_path = save_bytes_to_pdf(data, output_dir or config.OUTPUT_DIR)
         if saved_path:
             _logger.info(f"PDF 저장 완료: {saved_path}")
         else:
             _logger.info("PDF 저장 실패")
-
-
-def start_yes_24_hooking():
-    pid = find_pid_by_name(TARGET_PROCESS_NAME)
-    if pid is None:
-        _logger.error(f"'{TARGET_PROCESS_NAME}' 프로세스를 찾을 수 없습니다.")
-        sys.exit(1)
-
-    _logger.info(f"{TARGET_PROCESS_NAME} (PID: {pid}) 후킹 시작")
-
-    script_code = load_hook_script(HOOK_SCRIPT_PATH)
-    if not script_code:
-        _logger.error(f"후킹 스크립트 '{HOOK_SCRIPT_PATH}'를 로드할 수 없습니다.")
-        sys.exit(1)
-
-    try:
-        session = frida.attach(pid)
-        script = session.create_script(script_code)
-        script.on("message", on_message)
-        script.load()
-
-        _logger.info("후킹 시작됨. Ctrl+C 로 종료.")
-        sys.stdin.read()
-
-    except KeyboardInterrupt:
-        _logger.info("사용자에 의해 종료됨")
-    finally:
-        session.detach()
-        _logger.info("후킹 종료됨")
+        return saved_path
