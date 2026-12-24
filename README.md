@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img alt="릴리즈 1.0.0" src="https://img.shields.io/badge/release-1.0.0-0b5c50?style=for-the-badge&labelColor=1c1c1e"></a>
+  <img alt="버전 1.0.0" src="https://img.shields.io/badge/version-1.0.0-0b5c50?style=for-the-badge&labelColor=1c1c1e">
   <img alt="macOS 15 이상" src="https://img.shields.io/badge/macOS-15%2B-d9a520?style=for-the-badge&logo=apple&logoColor=white&labelColor=1c1c1e">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-c8442e?style=for-the-badge&logo=swift&logoColor=white&labelColor=1c1c1e">
   <img alt="Python 3.10~3.13" src="https://img.shields.io/badge/Python-3.10~3.13-8c6bb1?style=for-the-badge&logo=python&logoColor=white&labelColor=1c1c1e">
@@ -76,42 +76,28 @@
 > [!IMPORTANT]
 > 서가는 실행 중인 YES24 뷰어에 연결해서 동작합니다. 시스템 무결성 보호(SIP)가 켜진 맥에서는 이 연결이 막힙니다. SIP를 끄면 맥 전체의 보호가 약해지므로, 필요한 경우에만 끄고 다 쓴 뒤에는 다시 켜세요.
 
-**준비물:** macOS 15 이상, [Python 3.10~3.13](https://www.python.org/downloads/macos/), YES24 eBook 뷰어 (`/Applications/YES24_eBook.app`)
+**준비물:** macOS 15 이상, [Python 3.10~3.13](https://www.python.org/downloads/macos/), Xcode 명령줄 도구 (`xcode-select --install`), YES24 eBook 뷰어 (`/Applications/YES24_eBook.app`)
 
 #### 1. 내려받기
 
-[최신 릴리즈](../../releases/latest)에서 `Seoga-1.0.0.zip`을 받아 압축을 풉니다. 앱이 이 폴더 안의 파일을 사용하므로, 계속 둘 자리에 옮긴 다음 설치하세요.
-
-#### 2. 설치하기
-
-터미널에서 그 폴더로 이동해 실행합니다.
-
-```sh
-bash install.sh
-```
-
-Python 환경을 만들고 앱(`mac/Seoga.app`)을 엽니다. 맥에서는 `서가`라는 이름으로 보입니다. 맥이 앱을 막으면 **시스템 설정 → 개인정보 보호 및 보안**에서 **그래도 열기**를 누르세요.
-
-#### 3. 책 읽기
-
-뷰어를 켜고 서가에서 **뷰어 연결**을 누른 다음, 평소처럼 책을 열어 읽습니다. 저장된 책은 `decrypted` 폴더에 들어갑니다. 다른 곳에 저장하려면 연결을 끊은 상태에서 **폴더** 메뉴의 **변경…**을 누르세요.
-
-<details>
-<summary><b>소스에서 직접 만들기</b></summary>
-
-<br>
-
-Xcode 명령줄 도구가 필요합니다. 릴리즈에 든 앱은 Apple Silicon용이므로 Intel 맥에서는 이 방법을 쓰세요.
+앱이 이 폴더 안의 파일을 사용하므로, 계속 둘 자리에서 받으세요.
 
 ```sh
 git clone https://github.com/kimminui/Y24EbookDumper.git
 cd Y24EbookDumper
+```
+
+#### 2. 설치하기
+
+```sh
 ./install.sh
 ```
 
-앱이 없으면 `install.sh`가 `mac/build.sh`로 새로 만듭니다.
+Python 환경과 앱(`mac/Seoga.app`)을 만들고 엽니다. 맥에서는 `서가`라는 이름으로 보입니다. 맥이 앱을 막으면 **시스템 설정 → 개인정보 보호 및 보안**에서 **그래도 열기**를 누르세요.
 
-</details>
+#### 3. 책 읽기
+
+뷰어를 켜고 서가에서 **뷰어 연결**을 누른 다음, 평소처럼 책을 열어 읽습니다. 저장된 책은 `decrypted` 폴더에 들어갑니다. 다른 곳에 저장하려면 연결을 끊은 상태에서 **폴더** 메뉴의 **변경…**을 누르세요.
 
 ## 작동 방식
 
@@ -170,7 +156,7 @@ EPUB은 한 번 연결한 동안 한 권만 받습니다. 저장을 마치면 �
 .venv-1/bin/python -m unittest discover -s tests   # 감지 코어 테스트 59개
 mac/build.sh test                                  # 앱 테스트 31개
 mac/build.sh                                       # mac/Seoga.app 만들기
-mac/package.sh                                     # 릴리즈 파일 만들기
+mac/package.sh                                     # 앱까지 담은 zip 만들기
 ```
 
 ```text
