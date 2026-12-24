@@ -47,6 +47,10 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(sum(e["type"] == "command_error" for e in events), 4)
         self.assertIn(("stop", (), {}), controller.calls)
 
+    def test_a_pdf_is_answered_for_even_when_its_fonts_cannot_be_merged(self):
+        _, events = run([{"cmd": "merge_fonts", "path": "/nowhere/a.pdf"}])
+        self.assertEqual([e["type"] for e in events], ["ready", "merged", "bye"])
+
     def test_cover_is_sent_once_until_it_changes(self):
         def shot(data):
             return {"type": "structure", "snapshot": {"capture_dir": "/a", "cover": {"status": "ok", "preview": data}}}

@@ -225,7 +225,7 @@ import Y24Kit
             try c.launch(.init(project: project), onEvent: { [weak self] e in
                 guard let self, tools[id] != nil else { return }
                 switch e {
-                case .structure, .export, .log(_, "ERROR", _, _): tools[id] = nil; c.close(); answer(e)
+                case .structure, .export, .merged, .log(_, "ERROR", _, _): tools[id] = nil; c.close(); answer(e)
                 default: break
                 }
             }, onExit: { [weak self] _, _ in if self?.tools.removeValue(forKey: id) != nil { answer(.bye(clean: false)) } })
