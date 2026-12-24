@@ -138,19 +138,21 @@ import PDFKit
 
     // MARK: pieces
 
-    struct Row: Identifiable { let item: BookItem, number: Int, name: String, depth: Int; var id: String { item.path } }
+    struct Row: Identifiable { let item: BookItem, number: Int, name: String, depth: Int, lacks: Int; var id: String { item.path } }
     struct Group: Identifiable { let id: String, name: String, rows: [Row], loaded: Int, total: Int, isOpen: Bool }
 
     func groups(_ b: Book) -> [Group] {
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = query.trimmingCharacters(in: .whitespaces), places = b.items.compactMap(\.place?.chapter)
+        let short = Dictionary(places.map { ($0, 1) }, uniquingKeysWith: +)            // missing pictures by chapter
+        let chapters = Dictionary(b.items.filter { short[$0.path] != nil }.map { ($0.path, b.pageName($0)) }, uniquingKeysWith: { a, _ in a })
         return groupOrder.compactMap { key in
             let listed = b.hasContents, all = !listed ? b.sorted(key) : key == "document" ? b.chapters.filter { $0.depth != nil }
                 : key == "unlisted" ? b.chapters.filter { $0.depth == nil } : b.sorted(key)
             guard !all.isEmpty else { return nil }
             let label = listed && key == "document" ? "목차" : groupNames[key] ?? key, same = b.chaptersShareTitles
-            var rows = all.enumerated().map { n, i in Row(item: i, number: i.order ?? n + 1, name: rowName(b, i, n, same), depth: i.depth ?? 0) }
+            var rows = all.enumerated().map { n, i in Row(item: i, number: i.order ?? n + 1, name: i.place.flatMap { chapters[$0.chapter] } ?? rowName(b, i, n, same), depth: i.depth ?? 0, lacks: short[i.path] ?? 0) }
             if !q.isEmpty { rows = rows.filter { r in [r.name, "\(label) \(r.number)", r.item.path, r.item.media_type ?? "", stateName(r.item)].contains { $0.localizedCaseInsensitiveContains(q) } } }
-            if lackingOnly { rows = rows.filter { !$0.item.loaded } }
+            if lackingOnly { rows = rows.filter { !$0.item.loaded || $0.lacks > 0 } }
             guard !rows.isEmpty else { return nil }
             return Group(id: key, name: label, rows: rows, loaded: all.count(where: \.loaded), total: all.count,
                          isOpen: !q.isEmpty || lackingOnly || openGroups.contains(key))
@@ -168,7 +170,8 @@ import PDFKit
 
     func pick(_ item: BookItem) {
         picked = item.path
-        if item.group == "document" || item.group == "image" { shownPath = item.path; begin() } else { showsInfo = true }
+        if let p = item.place { shownPath = p.chapter; begin(at: p.at) }            // the page with the gap says more than nothing
+        else if item.group == "document" || item.group == "image" { shownPath = item.path; begin() } else { showsInfo = true }
     }
     /// The piece on the preview page.
     func shown(_ b: Book) -> BookItem? { shownPath.flatMap { p in b.items.first { $0.path == p } } ?? b.opening }

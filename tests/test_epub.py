@@ -122,6 +122,31 @@ class EpubTests(unittest.TestCase):
             with ZipFile(report["output"]) as archive:
                 self.assertIn("OEBPS/Styles/capture-0001.css", archive.namelist())
 
+    def test_missing_chapters_are_named_in_their_place_but_unidentified_ones_are_not_claimed(self):
+        contents = ('<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><docTitle><text>Test book</text></docTitle><navMap>'
+                    '<navPoint><navLabel><text>One</text></navLabel><content src="Text/1.xhtml"/>'
+                    '<navPoint><navLabel><text>Two</text></navLabel><content src="Text/2.xhtml#a"/></navPoint></navPoint></navMap></ncx>').encode()
+        pages = {f"Text/{n}.xhtml": xhtml(f"<p>{'x' * n}</p>") for n in (1, 2, 3)}
+        pages["Text/4.xhtml"], pages["Text/5.xhtml"] = xhtml("<p>twin a</p>"), xhtml("<p>twin b</p>")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "books/one/OEBPS"
+            (source / "Text").mkdir(parents=True)
+            for path, data in pages.items():         # as the viewer keeps them: two lengths, 24 more bytes, padded content
+                padded = len(data) + 16 - len(data) % 16
+                (source / path).write_bytes(struct.pack("<II", len(data), padded) + bytes(24 + padded))
+            manifest = "".join(f'<item id="i{n}" href="Text/{n}.xhtml" media-type="application/xhtml+xml"/>' for n in range(1, 6))
+            (source / "content.opf").write_text('<package xmlns="http://www.idpf.org/2007/opf"><metadata><title>Test book</title></metadata><manifest>'
+                + manifest + '</manifest><spine>' + "".join(f'<itemref idref="i{n}"/>' for n in range(1, 6)) + '</spine></package>')
+            capture = DiagnosticCapture(root / "captures")
+            for index, data in enumerate([contents, pages["Text/3.xhtml"], pages["Text/4.xhtml"]]):
+                store(capture, index, data)
+            report = build_epub(capture.directory, root / "output", book_root=root / "books")
+            self.assertEqual(report["missing_spine"], ["Text/1.xhtml", "Text/2.xhtml", "Text/4.xhtml", "Text/5.xhtml"])
+            self.assertEqual(report["missing_chapters"], [
+                {"path": "Text/1.xhtml", "before": "Text/capture-0001.xhtml", "label": "One", "depth": 0},
+                {"path": "Text/2.xhtml", "before": "Text/capture-0001.xhtml", "label": "Two", "depth": 1}])
+
     def test_the_original_contents_keep_their_levels(self):
         def point(label, src, inside=""):
             return f'<navPoint><navLabel><text>{label}</text></navLabel><content src="Text/{src}"/>{inside}</navPoint>'

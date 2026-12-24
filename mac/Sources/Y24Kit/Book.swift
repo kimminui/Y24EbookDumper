@@ -98,6 +98,12 @@ public struct Book: Identifiable, Sendable, Equatable {
         }
     }
 
+    /// A page's title, or its number when it has none.
+    func pageName(_ i: BookItem) -> String {
+        let n = name(of: i)
+        return n == "본문" || n == "제목 없음" ? "본문 \(i.order ?? 0)" : n
+    }
+
     /// The chapter a preview opens with: past the cover and title pages, or the newest while gathering.
     public var opening: BookItem? {
         let c = chapters
@@ -145,10 +151,38 @@ func readBook(_ file: SavedFile) -> Book {
     let report = file.url.deletingPathExtension().appendingPathExtension("report.json")
     if let data = try? Data(contentsOf: report), let r = try? JSONDecoder().decode(Report.self, from: data) {
         if let c = r.capture, FileManager.default.fileExists(atPath: c) { b.capture = URL(filePath: c) }
-        b.chaptersLacking = r.chaptersLacking
-        b.items += r.missingFiles.map { BookItem(path: $0, status: "missing", group: mediaGroup(mediaType($0)), expected: true, media_type: mediaType($0)) }
+        addMissing(r, to: &b)
     }
     return b
+}
+
+/// Lists what the core found missing among the pieces, each in the place it would have.
+private func addMissing(_ r: Report, to b: inout Book) {
+    let paths = b.items.filter { $0.group == "document" }.map(\.path)
+    func own(_ target: String) -> String? { paths.first { $0 == target || $0.hasSuffix("/" + target) } }
+
+    let lost = r.missing_chapters ?? []
+    b.chaptersLacking = max(0, r.chaptersLacking - lost.count)
+    if !lost.isEmpty {
+        var order = b.chapters.filter { $0.order != nil }
+        for c in lost {
+            let next = c.before.flatMap(own).flatMap { p in order.firstIndex { $0.path == p } } ?? order.endIndex
+            order.insert(BookItem(path: c.path, status: "missing", group: "document", expected: true, label: c.label, media_type: mediaType(c.path), depth: c.depth), at: next)
+        }
+        for n in order.indices { order[n].order = n + 1 }
+        let placed = Set(order.map(\.path))
+        b.items = order + b.items.filter { !placed.contains($0.path) }
+    }
+
+    var places: [String: BookItem.Place] = [:]
+    for (target, files) in r.picturesMissing {
+        guard let chapter = own(target) else { continue }
+        // The core leaves a note where each of them belongs.
+        let text = (try? b.source.data(chapter)).map { String(decoding: $0, as: UTF8.self).replacing(/<head[\s\S]*?<\/head>|<[^>]*>|\s+/, with: "") } ?? ""
+        let gaps = text.ranges(of: "[이미지미수집]").map { Double(text.distance(from: text.startIndex, to: $0.lowerBound)) / Double(text.count) }
+        for (n, f) in files.enumerated() where places[f] == nil { places[f] = .init(chapter: chapter, at: gaps.count == files.count ? gaps[n] : nil) }
+    }
+    b.items += r.missingFiles.map { BookItem(path: $0, status: "missing", group: mediaGroup(mediaType($0)), expected: true, media_type: mediaType($0), place: places[$0]) }
 }
 
 struct EpubContents { var title = "", creator = "", cover: String?, items: [BookItem] = [] }

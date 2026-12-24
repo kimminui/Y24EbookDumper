@@ -90,7 +90,7 @@ struct Pane: View {
                     Button { shelf.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.sub) }.buttonStyle(.plain).accessibilityLabel("검색 지우기")
                 }
             }.padding(.horizontal, 8).frame(height: 28).background(Ink.field, in: .rect(cornerRadius: 6)).overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Ink.fieldLine) }
-            if book.loadedCount < book.items.count { Check("미확보만", $shelf.lackingOnly) }
+            if book.loadedCount < book.items.count { Check(book.isLive ? "미확보만" : "빠진 것만", $shelf.lackingOnly) }
         }
     }
 }
@@ -203,7 +203,8 @@ struct Parts: View {
                 Text(numbered ? "\(r.number)" : "").font(.system(size: 12)).foregroundStyle(on ? Ink.text : Ink.sub).monospacedDigit().frame(width: 26, alignment: .leading)
                 Text(r.name).fontWeight(nested && r.item.depth == 0 ? .semibold : .regular).lineLimit(1).padding(.leading, CGFloat(min(r.depth, 4)) * 14).foregroundStyle(quiet ? Ink.sub : Ink.text)
                 Spacer(minLength: 8)
-                Text(r.item.loaded ? sizeName(r.item.size) : stateName(r.item)).font(.system(size: 12)).foregroundStyle(bad ? Ink.bad : on || s == "loading" ? Ink.text : Ink.sub).monospacedDigit()
+                Text(r.lacks > 0 ? "이미지 \(r.lacks)개 빠짐" : r.item.loaded ? sizeName(r.item.size) : r.item.place?.at.map(whereabouts) ?? stateName(r.item))
+                    .fixedSize().font(.system(size: 12)).foregroundStyle(bad || r.lacks > 0 ? Ink.bad : on || s == "loading" ? Ink.text : Ink.sub).monospacedDigit()
             }.padding(.horizontal, 10).frame(height: 26)
         }.buttonStyle(Line(on: on)).accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -245,13 +246,15 @@ struct Contents: View {
     }
 }
 
+func whereabouts(_ at: Double) -> String { "\(Int((at * 100).rounded()))% 지점" }
+
 struct Info: View {
     let book: Book, item: BookItem
     @State private var copied = false
     var body: some View {
-        let title = book.name(of: item), name = title == "본문" || title == "제목 없음" ? "본문 \(item.order ?? 0)" : title
+        let name = item.group == "document" ? book.pageName(item) : book.name(of: item)
         let rows = [("상태", stateName(item)), ("파일", item.path), ("형식", item.media_type ?? "확인 불가")]
-            + (item.size.map { [("크기", sizeName($0))] } ?? []) + (item.order.map { [("순서", "\($0)번째")] } ?? [])
+            + (item.place.map { p in [("위치", (book.chapters.first { $0.path == p.chapter }.map(book.pageName) ?? "") + (p.at.map { ", " + whereabouts($0) } ?? ""))] } ?? []) + (item.size.map { [("크기", sizeName($0))] } ?? []) + (item.order.map { [("순서", "\($0)번째")] } ?? [])
         VStack(alignment: .leading, spacing: 8) {
             Rectangle().fill(Ink.line).frame(height: 1).padding(.horizontal, -20)
             HStack {

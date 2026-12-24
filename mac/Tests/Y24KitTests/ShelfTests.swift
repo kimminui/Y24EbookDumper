@@ -109,6 +109,31 @@ private let files = [
     try note(2, "2", ["../Images/c.png"]); #expect(try await settled("이미지 1개"))
 }
 
+@MainActor @Test func whatIsMissingIsShownWhereItBelongs() throws {
+    let dir = try folder(), page = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>제목</title></head><body><p>\(String(repeating: "가 ", count: 100))</p><span>[이미지 미수집]</span><p>\(String(repeating: "나", count: 291))</p>"
+    var f = files; f["OEBPS/Text/a b.xhtml"] = page + "<span>[이미지 미수집]</span></body></html>"
+    f["OEBPS/content.opf"] = f["OEBPS/content.opf"]!.replacingOccurrences(of: #"<item id="x" href="Text/x.xhtml" media-type="application/xhtml+xml"/>"#, with: "").replacingOccurrences(of: #"<itemref idref="x"/>"#, with: "")
+    let url = try epub(f, in: dir)
+    try Data(#"""
+    {"output":"","title":"가","documents":2,"expected_documents":5,"missing_spine":[],
+     "missing_references":[{"source":"r/1","reference":"../Images/p.jpg"},{"source":"r/1","reference":"../Images/q.jpg"},{"source":"r/9","reference":"../Images/z.jpg"}],
+     "inferred_mappings":[{"target":"Text/a b.xhtml","capture_source":"r/1"},{"target":"Images/c.jpg"}],
+     "missing_chapters":[{"path":"Text/m.xhtml","before":"Text/a b.xhtml","label":"빠진 장","depth":1},{"path":"Text/n.xhtml","before":null,"label":"끝 장","depth":0}]}
+    """#.utf8).write(to: dir.appending(path: "가.report.json"))
+    let b = readBook(SavedFile(url: url, date: .now, size: 1)), s = Shelf(model: AppModel(output: dir, captures: dir))
+    #expect(b.chapters.map(\.path) == ["OEBPS/Text/b.xhtml", "Text/m.xhtml", "OEBPS/Text/a b.xhtml", "Text/n.xhtml"] && b.chapters.map(\.order) == [1, 2, 3, 4])
+    #expect(b.lacks == "본문 3장, 이미지 3개" && b.chaptersLacking == 1)                    // two by name, one the core could not name
+    #expect(s.groups(b)[0].rows.map(\.name) == ["빠진 장", "첫 장", "끝 장"] && s.groups(b)[0].rows.map(\.lacks) == [0, 2, 0])
+    let pictures = b.sorted("image").filter { !$0.loaded }
+    #expect(pictures.map(\.place?.chapter) == ["OEBPS/Text/a b.xhtml", "OEBPS/Text/a b.xhtml", nil])
+    #expect(pictures.prefix(2).map { whereabouts($0.place?.at ?? 0) } == ["25% 지점", "98% 지점"])
+    s.lackingOnly = true
+    #expect(s.groups(b).map { $0.rows.map(\.name) } == [["빠진 장", "첫 장", "끝 장"], ["첫 장", "첫 장", "이미지 3"]])
+    s.pick(pictures[0]); #expect(s.shown(b)?.path == "OEBPS/Text/a b.xhtml" && s.pickedItem(b)?.path == "Images/p.jpg")
+    s.measured(8, large: false); #expect(s.page == 1 || s.page == 2)
+    s.pick(pictures[2]); #expect(s.shown(b)?.path == "Images/z.jpg")
+}
+
 @Test func aDamagedFileIsAProblemNotACrash() throws {
     let dir = try folder(), whole = try Data(contentsOf: try epub(files, in: dir))
     let url = dir.appending(path: "나.epub")

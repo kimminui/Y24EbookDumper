@@ -289,7 +289,7 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
             for reference, candidate in zip(references, candidates):
                 bind(reference, candidate, "capture_reference_order")
 
-    missing_spine = []
+    missing_spine, missing_chapters = [], []
     reading_order = "first_unique_capture"
     if structure:
         document_paths = {doc["path"]: doc for doc in documents}
@@ -301,6 +301,20 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
             else:
                 missing_spine.append(reference)
         remaining = [doc for doc in documents if doc not in ordered]
+        # Name what is missing and where it belongs. A page that may be one of the
+        # captured but unidentified documents is not claimed to be missing.
+        entries = {}
+        for node in navigation[0]["root"].xpath('//*[local-name()="navPoint"]') if navigation else []:
+            path = unquote(urlsplit(node.xpath('string(*[local-name()="content"]/@src)')).path)
+            label = " ".join(node.xpath('string(*[local-name()="navLabel"])').split())
+            entries.setdefault(path, {"label": label, "depth": len(node.xpath('ancestor::*[local-name()="navPoint"]'))})
+        sizes = {item["href"]: item.get("expected_size") for item in structure["items"]}
+        unidentified, following = {len(doc["data"]) for doc in remaining}, None
+        for reference in reversed(structure["spine"]):
+            if aliases.get(reference) in document_paths:
+                following = aliases[reference]
+            elif sizes.get(reference) not in unidentified:
+                missing_chapters.insert(0, {"path": reference, "before": following, **entries.get(reference, {})})
         documents = ordered + remaining
         reading_order = "source_spine" if not remaining else "source_spine_with_unmapped_captures"
 
@@ -455,7 +469,7 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
               "documents": len(documents), "images": sum(a["type"].startswith("image/") for a in assets),
               "fonts": len(fonts), "missing_references": missing, "missing_navigation": missing_nav,
               "skipped": skipped, "inferred_mappings": inferences,
-              "reading_order": reading_order, "missing_spine": missing_spine,
+              "reading_order": reading_order, "missing_spine": missing_spine, "missing_chapters": missing_chapters,
               "expected_documents": len(structure["spine"]) if structure else None,
               "source_opf": structure["opf_path"] if structure else None,
               "cover_image": cover_image, "cover_page": cover_page, "cover_method": cover_method,

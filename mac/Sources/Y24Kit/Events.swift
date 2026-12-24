@@ -11,6 +11,9 @@ public struct BookItem: Decodable, Sendable, Equatable {
     public var captured_path: String?
     /// How deep the table of contents places it, 0 at the top; nil when it is not listed there.
     public var depth: Int?
+    /// For a picture that is missing: the chapter it belongs in, and how far into it, from 0 to 1.
+    struct Place: Decodable, Sendable, Equatable { let chapter: String; var at: Double? }
+    var place: Place?
     public var loaded: Bool { status == "loaded" }
 }
 
@@ -31,8 +34,14 @@ public struct Report: Decodable, Sendable {
     public let missing_spine: [String]?
     public let capture: String?
     /// Links in the book, and entries of its contents, for which nothing was received.
-    struct Reference: Decodable, Sendable { let reference: String }
+    struct Reference: Decodable, Sendable { let reference: String, source: String? }
     let missing_references: [Reference]?, missing_navigation: [String]?
+    /// Chapters that are missing, each with the chapter it comes before.
+    struct Chapter: Decodable, Sendable { let path: String, before: String?, label: String?, depth: Int? }
+    let missing_chapters: [Chapter]?
+    /// Which received file became which file of the book.
+    struct Mapping: Decodable, Sendable { let target: String, capture_source: String? }
+    let inferred_mappings: [Mapping]?
 
     /// The core saves again whenever more of the book arrives, so a save is not proof of a whole book.
     public var isComplete: Bool {
@@ -44,7 +53,7 @@ public struct Report: Decodable, Sendable {
     /// a link does not tell whether its chapter came without being recognised.
     var missingFiles: [String] { unique((missing_references ?? []).map(\.reference)).filter { mediaGroup(mediaType($0)) != "document" } }
     var chaptersLacking: Int {
-        if let n = expected_documents { return max(0, n - documents) }
+        if let n = expected_documents { return max(0, n - documents, missing_chapters?.count ?? 0) }
         return unique((missing_references ?? []).map(\.reference) + (missing_navigation ?? [])).count { mediaGroup(mediaType($0)) == "document" }
     }
     var lacks: String {
@@ -52,12 +61,24 @@ public struct Report: Decodable, Sendable {
         return lackText(chapters: chaptersLacking, images: files.count { $0 == "image" }, styles: files.count { $0 == "stylesheet" })
     }
 
+    private func plain(_ link: String) -> String {
+        let bare = String(link.prefix { $0 != "#" })
+        return (bare.removingPercentEncoding ?? bare).split(separator: "/").filter { $0 != ".." && $0 != "." }.joined(separator: "/")
+    }
     private func unique(_ links: [String]) -> [String] {
         var seen: Set<String> = []
-        return links.compactMap { link in
-            let bare = String(link.prefix { $0 != "#" }), parts = (bare.removingPercentEncoding ?? bare).split(separator: "/").filter { $0 != ".." && $0 != "." }
-            return parts.isEmpty || !seen.insert(parts.joined(separator: "/")).inserted ? nil : parts.joined(separator: "/")
+        return links.map(plain).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// The missing pictures of each chapter in the order they stand there, by the chapter's path in the book.
+    var picturesMissing: [String: [String]] {
+        let made = Dictionary((inferred_mappings ?? []).compactMap { m in m.capture_source.map { ($0, m.target) } }, uniquingKeysWith: { a, _ in a })
+        var out: [String: [String]] = [:]
+        for r in missing_references ?? [] {
+            let file = plain(r.reference)
+            if mediaGroup(mediaType(file)) == "image", let c = r.source.flatMap({ made[$0] }) { out[c, default: []].append(file) }
         }
+        return out
     }
 }
 
