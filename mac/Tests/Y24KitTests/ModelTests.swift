@@ -54,7 +54,7 @@ private func export(_ got: Int, _ all: Int?) -> CoreEvent {
     m.quiet = .milliseconds(30)
     m.apply(export(4, 15)); m.apply(export(9, 15))
     #expect(notices().isEmpty)
-    try await Task.sleep(for: .milliseconds(400))
+    for _ in 0..<500 where notices().isEmpty { try await Task.sleep(for: .milliseconds(10)) }        // other tests keep the main thread busy
     m.apply(export(10, 15)); try await Task.sleep(for: .milliseconds(100))
     m.apply(export(15, 15))
     #expect(notices().map(\.body) == ["본문 15장 중 9장까지 저장했습니다", "EPUB으로 저장했습니다"])
