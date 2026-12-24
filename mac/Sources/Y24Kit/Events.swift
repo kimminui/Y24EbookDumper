@@ -30,12 +30,40 @@ public struct Report: Decodable, Sendable {
     public let expected_documents: Int?
     public let missing_spine: [String]?
     public let capture: String?
+    /// Links in the book, and entries of its contents, for which nothing was received.
+    struct Reference: Decodable, Sendable { let reference: String }
+    let missing_references: [Reference]?, missing_navigation: [String]?
 
     /// The core saves again whenever more of the book arrives, so a save is not proof of a whole book.
     public var isComplete: Bool {
         guard let expected = expected_documents, expected > 0 else { return false }
-        return documents >= expected && (missing_spine ?? []).isEmpty
+        return lacks.isEmpty && (missing_spine ?? []).isEmpty
     }
+
+    /// The files the saved book refers to but does not have, each once. Chapters are counted, not listed:
+    /// a link does not tell whether its chapter came without being recognised.
+    var missingFiles: [String] { unique((missing_references ?? []).map(\.reference)).filter { mediaGroup(mediaType($0)) != "document" } }
+    var chaptersLacking: Int {
+        if let n = expected_documents { return max(0, n - documents) }
+        return unique((missing_references ?? []).map(\.reference) + (missing_navigation ?? [])).count { mediaGroup(mediaType($0)) == "document" }
+    }
+    var lacks: String {
+        let files = missingFiles.map { mediaGroup(mediaType($0)) }
+        return lackText(chapters: chaptersLacking, images: files.count { $0 == "image" }, styles: files.count { $0 == "stylesheet" })
+    }
+
+    private func unique(_ links: [String]) -> [String] {
+        var seen: Set<String> = []
+        return links.compactMap { link in
+            let bare = String(link.prefix { $0 != "#" }), parts = (bare.removingPercentEncoding ?? bare).split(separator: "/").filter { $0 != ".." && $0 != "." }
+            return parts.isEmpty || !seen.insert(parts.joined(separator: "/")).inserted ? nil : parts.joined(separator: "/")
+        }
+    }
+}
+
+/// What a book is short of; empty when nothing is. Fonts do not count: without them the book still reads whole.
+func lackText(chapters: Int, images: Int, styles: Int) -> String {
+    [chapters > 0 ? "본문 \(chapters)장" : "", images > 0 ? "이미지 \(images)개" : "", styles > 0 ? "스타일 \(styles)개" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
 }
 
 public enum CoreEvent: Sendable {

@@ -60,6 +60,17 @@ private func export(_ got: Int, _ all: Int?) -> CoreEvent {
     #expect(notices().map(\.body) == ["본문 15장 중 9장까지 저장했습니다", "EPUB으로 저장했습니다"])
 }
 
+@MainActor @Test func aBookWithoutItsPicturesIsNotFinished() {
+    let (m, notices, _) = model()
+    func export(_ links: String) -> CoreEvent {
+        event(#"{"type":"export","report":{"output":"/nowhere/out/a.epub","title":"가","documents":15,"expected_documents":15,"missing_spine":[],"missing_references":[\#(links)]}}"#)
+    }
+    m.apply(export(#"{"source":"r","reference":"../Images/a.jpg"},{"source":"r","reference":"../Fonts/a.ttf"}"#))
+    #expect(!m.liveDone && notices().isEmpty)
+    m.apply(.state("stopped", message: "")); #expect(notices().map(\.body) == ["저장했지만 이미지 1개가 빠져 있습니다"])
+    m.apply(export(#"{"source":"r","reference":"../Fonts/a.ttf"}"#)); #expect(m.liveDone && notices().last?.body == "EPUB으로 저장했습니다")
+}
+
 @MainActor @Test func disconnectingAnnouncesAPartialBookAtOnce() {
     let (m, notices, _) = model()
     m.apply(export(3, nil)); m.apply(.state("stopped", message: ""))

@@ -92,6 +92,7 @@ import PDFKit
         if b.isLive { return b.totalKnown ? "\(b.items.count)개 중 \(b.loadedCount)개 모음" : "\(b.loadedCount)개 모음" }
         if b.url == nil { return "수집 폴더" }
         if sort == .author { return b.creator.isEmpty ? "저자 모름" : b.creator }
+        if !b.lacks.isEmpty { return b.lacks + " 빠짐" }
         return day(b.date) + " 저장"        // the same for every book; the author is in the pane
     }
 

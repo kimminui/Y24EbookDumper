@@ -68,6 +68,37 @@ private let files = [
     #expect(old.chapters.prefix(3).map(\.depth) == [nil, 0, 1])
 }
 
+@MainActor @Test func aBookShortOfPicturesDoesNotLookWhole() async throws {
+    let dir = try folder(), url = try epub(files.filter { $0.key != "OEBPS/content.opf" }.merging(["OEBPS/content.opf": files["OEBPS/content.opf"]!
+        .replacingOccurrences(of: #"<item id="x" href="Text/x.xhtml" media-type="application/xhtml+xml"/>"#, with: "").replacingOccurrences(of: #"<itemref idref="x"/>"#, with: "")]) { $1 }, in: dir)
+    func note(_ documents: Int, _ expected: String, _ links: [String], contents: [String] = []) throws {
+        let refs = links.map { #"{"source":"r","reference":"\#($0)"}"# }.joined(separator: ","), nav = contents.map { "\"\($0)\"" }.joined(separator: ",")
+        try Data(#"{"output":"\#(url.path)","title":"가","documents":\#(documents),"expected_documents":\#(expected),"missing_spine":[],"missing_references":[\#(refs)],"missing_navigation":[\#(nav)]}"#.utf8)
+            .write(to: dir.appending(path: "가.report.json"))
+    }
+    let read = { readBook(SavedFile(url: url, date: .now, size: 1)) }, s = Shelf(model: AppModel(output: dir, captures: dir))
+    #expect(read().lacks == "" && read().filled == 1)                                   // nothing is known about it
+    try note(2, "2", ["../Fonts/a.ttf"])
+    #expect(read().lacks == "" && read().filled == 1 && s.line(for: read()).hasSuffix("저장"))   // a font is listed, but the book reads whole without it
+    #expect(read().sorted("font").map(\.status) == ["missing"])
+    try note(2, "2", ["../Images/a%20b.jpg", "../Images/a b.jpg#x", "../Images/c.png", "../Styles/s.css", "../Styles/s.css", "../Text/z.xhtml#n"])
+    var b = read()
+    #expect(b.lacks == "이미지 2개, 스타일 1개" && b.filled < 0.93 && s.line(for: b) == "이미지 2개, 스타일 1개 빠짐")
+    #expect(b.sorted("image").filter { !$0.loaded }.map(\.path) == ["Images/a b.jpg", "Images/c.png"])
+    b.isLive = true; #expect(s.line(for: b).hasSuffix("모음"))
+    try note(2, "5", []); #expect(read().lacks == "본문 3장")
+    try note(2, "null", ["../Text/z.xhtml#n"], contents: ["Text/z.xhtml", "Text/y.xhtml"]); #expect(read().lacks == "본문 2장")
+
+    // The report is written after the book; one that changes later must be noticed although the book did not.
+    let m = s.model
+    func settled(_ want: String) async throws -> Bool {
+        for _ in 0..<100 { m.reload(); try await Task.sleep(for: .milliseconds(20)); if m.saved.first?.items.isEmpty == false, m.saved.first?.lacks == want { return true } }
+        return false
+    }
+    #expect(try await settled("본문 2장"))
+    try note(2, "2", ["../Images/c.png"]); #expect(try await settled("이미지 1개"))
+}
+
 @Test func aDamagedFileIsAProblemNotACrash() throws {
     let dir = try folder(), whole = try Data(contentsOf: try epub(files, in: dir))
     let url = dir.appending(path: "나.epub")

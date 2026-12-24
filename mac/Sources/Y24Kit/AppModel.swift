@@ -15,6 +15,8 @@ public struct LogLine: Identifiable, Equatable, Sendable {
 public struct SavedFile: Identifiable, Equatable, Sendable {
     public var id: String { url.path }
     public let url: URL, date: Date, size: Int
+    /// When the core's report beside it was written, which happens a moment after the book itself.
+    var noted = Date.distantPast
 }
 
 @MainActor @Observable public final class AppModel {
@@ -235,6 +237,7 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
 
     private func notice(_ r: Report) -> SavedNotice {
         let body = if r.isComplete { "EPUB으로 저장했습니다" }
+            else if r.chaptersLacking == 0, !r.lacks.isEmpty { "저장했지만 \(r.lacks)가 빠져 있습니다" }
             else if let all = r.expected_documents, all > 0 { "본문 \(all)장 중 \(r.documents)장까지 저장했습니다" }
             else { "본문 \(r.documents)장을 저장했습니다" }
         return SavedNotice(title: r.title ?? URL(filePath: r.output).deletingPathExtension().lastPathComponent, body: body, path: r.output)
@@ -317,7 +320,7 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
     /// Saved books, with whatever has been read about each file so far.
     public var saved: [Book] {
         files.map { f in
-            if let b = details[f.id], b.date == f.date, b.size == f.size { return b }
+            if let b = details[f.id], b.date == f.date, b.size == f.size, b.noted == f.noted { return b }
             var b = details[f.id] ?? (f.url.pathExtension.lowercased() == "pdf"
                 ? Book(id: f.id, kind: .pdf, title: pdfTitle(f.url.lastPathComponent), url: f.url, source: .pdf(f.url))
                 : Book(id: f.id, kind: .epub, title: f.url.deletingPathExtension().lastPathComponent, url: f.url, source: .epub(f.url)))
@@ -329,11 +332,12 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
 
     private func savedFile(_ url: URL) -> SavedFile {
         let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        return SavedFile(url: url, date: v?.contentModificationDate ?? .distantPast, size: v?.fileSize ?? 0)
+        let report = try? url.deletingPathExtension().appendingPathExtension("report.json").resourceValues(forKeys: [.contentModificationDateKey])
+        return SavedFile(url: url, date: v?.contentModificationDate ?? .distantPast, size: v?.fileSize ?? 0, noted: report?.contentModificationDate ?? .distantPast)
     }
 
     private func readDetails() {
-        let stale = files.filter { f in details[f.id].map { $0.date != f.date || $0.size != f.size } ?? true }
+        let stale = files.filter { f in details[f.id].map { $0.date != f.date || $0.size != f.size || $0.noted != f.noted } ?? true }
         guard !stale.isEmpty else { return }
         reading?.cancel()
         reading = Task {

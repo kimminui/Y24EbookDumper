@@ -16,7 +16,10 @@ struct Pane: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(book.title).font(.system(size: 17, weight: .semibold)).lineLimit(3).textSelection(.enabled)
                 if !facts.isEmpty { Text(facts).foregroundStyle(Ink.sub).padding(.top, 2).lineLimit(2) }
-                if let n = book.chaptersExpected { Text("본문 \(n)장 중 \(book.chapters.count(where: \.loaded))장만 저장됐습니다").padding(.top, 2) }
+                if !book.isLive, !book.lacks.isEmpty {
+                    Text("덜 받은 책입니다. 빠진 것: \(book.lacks)").fontWeight(.medium).padding(.top, 6).fixedSize(horizontal: false, vertical: true)
+                    Text("채우려면 뷰어를 연결하고 처음부터 다시 읽어야 합니다.").font(.system(size: 12)).foregroundStyle(Ink.sub).padding(.top, 1).fixedSize(horizontal: false, vertical: true)
+                }
                 if !book.isLive { buttons.padding(.top, 14) }
             }.padding(.horizontal, 20).padding(.top, 18)
 

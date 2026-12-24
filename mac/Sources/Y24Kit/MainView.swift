@@ -251,13 +251,13 @@ struct Shelves: View {
     }
 
     func tile(_ b: Book) -> some View {
-        let on = shelf.isChosen(b), new = model.arrived.contains(b.id)
+        let on = shelf.isChosen(b), new = model.arrived.contains(b.id), short = !b.lacks.isEmpty && shelf.sort != .author
         let click = { (k: NSEvent.ModifierFlags) in shelf.click(b, adding: k.contains(.command), through: k.contains(.shift)) }
         return Button { click(NSEvent.modifierFlags.union(NSApp.currentEvent?.modifierFlags ?? [])) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 Ink.paper.aspectRatio(coverShape, contentMode: .fit)
                     .overlay {
-                        if let c = b.cover { CoverImage(image: c, loaded: b.isLive ? b.progress : 1, mode: .fill) }
+                        if let c = b.cover { CoverImage(image: c, loaded: b.filled, mode: .fill) }
                         else { blank(b) }
                     }
                     .overlay(alignment: .topLeading) { if new { NewBand() } }.clipped()
@@ -265,7 +265,7 @@ struct Shelves: View {
                     .overlay { if on { Rectangle().strokeBorder(Ink.text, lineWidth: 2).padding(-5) } }
                     .padding(.bottom, 12)
                 Text(b.title).fontWeight(.medium).lineLimit(1)
-                Text(shelf.line(for: b)).font(.system(size: 12, weight: b.isLive ? .medium : .regular)).foregroundStyle(b.isLive ? Ink.text : Ink.sub).monospacedDigit().lineLimit(1).padding(.top, 1)
+                Text(shelf.line(for: b)).font(.system(size: 12, weight: b.isLive || short ? .medium : .regular)).foregroundStyle(b.isLive || short ? Ink.text : Ink.sub).monospacedDigit().lineLimit(1).padding(.top, 1)
             }.contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -283,7 +283,7 @@ struct Shelves: View {
     }
 
     @ViewBuilder func cover(_ b: Book) -> some View {
-        if let c = b.cover { CoverImage(image: c, loaded: b.isLive ? b.progress : 1).overlay { Rectangle().strokeBorder(Ink.edge) } }
+        if let c = b.cover { CoverImage(image: c, loaded: b.filled).overlay { Rectangle().strokeBorder(Ink.edge) } }
         else { blank(b).background(Ink.paper).overlay { Rectangle().strokeBorder(Ink.edge) }.aspectRatio(coverShape, contentMode: .fit) }
     }
     /// Stands in for a cover that has not come or does not exist.

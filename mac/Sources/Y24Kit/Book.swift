@@ -35,8 +35,10 @@ public struct Book: Identifiable, Sendable, Equatable {
     public var source: BookSource
     /// The folder this book was gathered in, needed to build it again.
     public var capture: URL?
-    /// Set when the core knows how long the book is and the saved file is shorter.
-    public var chaptersExpected: Int?
+    /// Chapters the core knows of that are not in the saved file.
+    public var chaptersLacking = 0
+    /// When the core last wrote what it knows about the file.
+    var noted = Date.distantPast
     public var problem: String?
     public var isLive = false
     /// Whether the book's own list has arrived. Before that, how much is still to come is unknown.
@@ -44,11 +46,24 @@ public struct Book: Identifiable, Sendable, Equatable {
 
     public static func == (a: Book, b: Book) -> Bool {
         a.id == b.id && a.title == b.title && a.creator == b.creator && a.date == b.date && a.size == b.size
-            && a.items == b.items && a.cover === b.cover && a.pages == b.pages && a.source == b.source && a.isLive == b.isLive && a.totalKnown == b.totalKnown
+            && a.items == b.items && a.cover === b.cover && a.pages == b.pages && a.source == b.source && a.isLive == b.isLive && a.chaptersLacking == b.chaptersLacking && a.noted == b.noted && a.totalKnown == b.totalKnown
     }
 
     public var chapters: [BookItem] { sorted("document") }
     public var loadedCount: Int { items.count(where: \.loaded) }
+
+    /// What is not in the book although it belongs there; empty for a whole book, and when nothing is known to be missing.
+    public var lacks: String {
+        func count(_ group: String) -> Int { items.count { $0.group == group && !$0.loaded } }
+        return lackText(chapters: chaptersLacking + count("document"), images: count("image"), styles: count("stylesheet"))
+    }
+    /// How much of the cover is coloured in.
+    var filled: Double {
+        if isLive { return progress }
+        if lacks.isEmpty { return 1 }
+        let parts = items.filter { ["document", "image", "stylesheet"].contains($0.group) }
+        return min(0.92, Double(parts.count(where: \.loaded)) / Double(max(1, parts.count + chaptersLacking)))     // one missing piece must show as well
+    }
 
     public func sorted(_ group: String) -> [BookItem] {
         items.filter { $0.group == group }.sorted {
@@ -99,6 +114,7 @@ func readBook(_ file: SavedFile) -> Book {
     let stem = file.url.deletingPathExtension().lastPathComponent
     if file.url.pathExtension.lowercased() == "pdf" {
         var b = Book(id: file.id, kind: .pdf, title: pdfTitle(file.url.lastPathComponent), url: file.url, date: file.date, size: file.size, source: .pdf(file.url))
+        b.noted = file.noted
         guard let d = PDFDocument(url: file.url) else { b.problem = "PDF를 읽지 못했습니다"; return b }
         b.pages = d.pageCount
         let own = pdfMetadata(d), viewer = BookTag.read(file.id)            // the store's record is made for readers, the file's often is not
@@ -110,6 +126,7 @@ func readBook(_ file: SavedFile) -> Book {
         return b
     }
     var b = Book(id: file.id, kind: .epub, title: stem, url: file.url, date: file.date, size: file.size, source: .epub(file.url))
+    b.noted = file.noted
     do {
         let zip = try Zip(file.url), e = try epubContents(zip)
         if !e.title.isEmpty { b.title = e.title }
@@ -119,7 +136,8 @@ func readBook(_ file: SavedFile) -> Book {
     let report = file.url.deletingPathExtension().appendingPathExtension("report.json")
     if let data = try? Data(contentsOf: report), let r = try? JSONDecoder().decode(Report.self, from: data) {
         if let c = r.capture, FileManager.default.fileExists(atPath: c) { b.capture = URL(filePath: c) }
-        if let n = r.expected_documents, n > r.documents { b.chaptersExpected = n }
+        b.chaptersLacking = r.chaptersLacking
+        b.items += r.missingFiles.map { BookItem(path: $0, status: "missing", group: mediaGroup(mediaType($0)), expected: true, media_type: mediaType($0)) }
     }
     return b
 }
