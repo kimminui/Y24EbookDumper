@@ -12,7 +12,7 @@ from PIL import Image
 from lxml import etree as ET
 
 from utils.diagnostics import DiagnosticCapture
-from utils.epub import NotReady, build_epub
+from utils.epub import NotReady, build_epub, is_css
 from utils.epub_live import LiveEpubExporter
 
 
@@ -106,6 +106,21 @@ class EpubTests(unittest.TestCase):
                 self.assertEqual(body.xpath('//*[local-name()="a"]/@href'), ["capture-0002.xhtml#note"])
                 image_path = body.xpath('//*[local-name()="img"]/@src')[0]
                 self.assertEqual(archive.read("OEBPS/" + str(Path("Text") / image_path).replace("Text/../", "")), picture.getvalue())
+
+    def test_a_stylesheet_is_known_however_it_begins(self):
+        for css in (b'@charset "UTF-8";', b"@font-face {", b"@import url(a.css);", b"/* a */ p{}", b"body {margin:0}", b"\xef\xbb\xbfbody{margin:0}",
+                    b"*{\r\n\tmargin: 0;\r\n}", b"html, body > p.first:not(.x) {\n color: red }", b'p[lang="ko"]{/* a */}', b"#a{}"):
+            self.assertTrue(is_css(css), css)
+        for other in (b"", b'{"a": 1}', b"plain text: no rules", b"function f(a) { return a }", b"%PDF-1.4", b"\x00\x01\x00\x00", b"OTTO\x00", b"PK\x03\x04", b"GIF89a"):
+            self.assertFalse(is_css(other), other)
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            for index, data in enumerate([ncx(), b"*{\r\n\tmargin: 0;\r\n}", xhtml("<h1>Chapter one</h1>")]):
+                store(capture, index, data)
+            report = build_epub(capture.directory, Path(directory) / "output")
+            self.assertEqual(report["missing_references"], [])
+            with ZipFile(report["output"]) as archive:
+                self.assertIn("OEBPS/Styles/capture-0001.css", archive.namelist())
 
     def test_the_original_contents_keep_their_levels(self):
         def point(label, src, inside=""):

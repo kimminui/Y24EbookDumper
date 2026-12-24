@@ -24,6 +24,8 @@ EPUB = "http://www.idpf.org/2007/ops"
 OPF = "http://www.idpf.org/2007/opf"
 DC = "http://purl.org/dc/elements/1.1/"
 FONT_MAGIC = (b"\x00\x01\x00\x00", b"OTTO")
+# A comment, an at-rule, or a selector followed by its first declaration.
+_CSS_START = re.compile(rb"""(?:\xef\xbb\xbf)?\s*(?:/\*|@[a-z-]+[\s"']|[\w*.#:\[][\w\s*.#:,>+~()\[\]="'-]{0,500}\{\s*(?:[\w-]+\s*:|/\*|\}))""", re.I)
 
 
 class NotReady(ValueError):
@@ -43,6 +45,11 @@ def _xml(data):
 
 def _serialized(root):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def is_css(data):
+    """Captured files have no names, so a stylesheet is known only by how it begins."""
+    return _CSS_START.match(data) is not None
 
 
 def _norm(text):
@@ -165,7 +172,7 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
                 assets.append(item)
             except (OSError, ValueError) as exc:
                 skipped.append({"source": record["file"], "reason": str(exc)})
-        elif data.lstrip().startswith((b"@charset", b"@font-face", b"body", b"/*")):
+        elif is_css(data):
             try:
                 data.decode("utf-8-sig")
                 item.update(type="text/css", path=f"Styles/capture-{len(assets) + 1:04d}.css")

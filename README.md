@@ -155,7 +155,7 @@ EPUB은 한 번 연결한 동안 한 권만 받습니다. 저장을 마치면 �
 ## 개발
 
 ```sh
-.venv-1/bin/python -m unittest discover -s tests   # 감지 코어 테스트 60개
+.venv-1/bin/python -m unittest discover -s tests   # 감지 코어 테스트 61개
 mac/build.sh test                                  # 앱 테스트 34개
 mac/build.sh                                       # mac/Seoga.app 만들기
 mac/package.sh                                     # 앱까지 담은 zip 만들기

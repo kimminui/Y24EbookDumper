@@ -21,7 +21,7 @@ from lxml import etree as ET
 from PIL import Image, ImageOps
 
 import config
-from utils.epub import _font, _xml
+from utils.epub import _font, _xml, is_css
 from utils.epub_source import DEFAULT_BOOK_ROOT, _index
 
 
@@ -297,7 +297,7 @@ class StructureAnalyzer:
                     with Image.open(BytesIO(data)) as image:
                         image.load()
                         description["media_type"] = Image.MIME.get(image.format, "application/octet-stream")
-                elif trimmed.startswith((b"@charset", b"@font-face", b"body", b"/*")) or suffix == ".css":
+                elif is_css(data) or suffix == ".css":
                     data.decode("utf-8-sig")
                     description["media_type"] = "text/css"
                 elif data.startswith((b"\x00\x01\x00\x00", b"OTTO")) or suffix in (".ttf", ".otf"):
