@@ -122,6 +122,38 @@ class EpubTests(unittest.TestCase):
             with ZipFile(report["output"]) as archive:
                 self.assertIn("OEBPS/Styles/capture-0001.css", archive.namelist())
 
+    def test_pages_of_the_same_size_are_told_apart_by_their_picture_or_left_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cover, title = (xhtml(f'<img src="../Images/{name}.jpg"/>') for name in ("cover", "title"))
+            twins = [xhtml(f"<p>{letter}</p>") for letter in "abc"]
+            pages = {"cover": cover, "title": title, "one": twins[0], "two": twins[1]}
+            self.assertEqual(len(cover), len(title))
+            source = root / "viewer-books/book/OEBPS"
+            (source / "Text").mkdir(parents=True)
+            for name, data in pages.items():
+                cipher_size = (len(data) // 16 + 1) * 16
+                (source / "Text" / f"{name}.xhtml").write_bytes(struct.pack("<II", len(data), cipher_size) + b"\0" * (24 + cipher_size))
+            items = "".join(f'<item id="{n}" href="Text/{n}.xhtml" media-type="application/xhtml+xml"/>' for n in pages)
+            spine = "".join(f'<itemref idref="{n}"/>' for n in pages)
+            (source / "content.opf").write_text(f'<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Test book</dc:title></metadata><manifest>{items}</manifest><spine>{spine}</spine></package>')
+            for number, (captured, missing) in enumerate([
+                    ([title, cover], ["Text/one.xhtml", "Text/two.xhtml"]),
+                    # Nothing tells these two apart, so neither gets a name.
+                    ([twins[1], title, twins[0], cover], ["Text/one.xhtml", "Text/two.xhtml"]),
+                    # One of two is there: it may be either.
+                    ([title], list(f"Text/{n}.xhtml" for n in pages))]):
+                capture = DiagnosticCapture(root / f"captures-{number}")
+                for index, data in enumerate([ncx(), *captured]):
+                    store(capture, index, data)
+                report = build_epub(capture.directory, root / f"output-{number}", book_root=root / "viewer-books")
+                self.assertEqual(report["missing_spine"], missing)
+                methods = {m["original"]: m["method"] for m in report["inferred_mappings"]}
+                if number < 2:
+                    self.assertEqual(methods["Text/cover.xhtml"], "same_name_picture")
+                    by_source = {m["original"]: (capture.directory / m["capture_source"]).read_bytes() for m in report["inferred_mappings"]}
+                    self.assertEqual((by_source["Text/cover.xhtml"], by_source["Text/title.xhtml"]), (cover, title))
+
     def test_missing_chapters_are_named_in_their_place_but_unidentified_ones_are_not_claimed(self):
         contents = ('<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><docTitle><text>Test book</text></docTitle><navMap>'
                     '<navPoint><navLabel><text>One</text></navLabel><content src="Text/1.xhtml"/>'

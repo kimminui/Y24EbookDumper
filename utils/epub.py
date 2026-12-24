@@ -246,6 +246,24 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
             if bind(target, matches[0], "unique_anchor" if fragment else "navigation_label"):
                 matches[0].setdefault("label", label)
 
+    if structure:
+        # Pages of the same size, such as a cover and a title page that only show one picture each: a page belongs to
+        # the picture of its own name, and when a single page and a single place are left, they belong together.
+        for (media, size), source_items in expected.items():
+            places = [i["href"] for i in source_items if i["href"] not in aliases]
+            pages = [d for d in documents if d["path"] not in original_paths and (d["type"], len(d["data"])) == (media, size)]
+            if len(source_items) < 2 or len(places) != len(pages):
+                continue
+            pictures = {d["path"]: {Path(unquote(urlsplit(ref).path)).stem.casefold() for ref in d["root"].xpath(
+                '//*[local-name()="img"]/@src | //*[local-name()="image"]/@*[local-name()="href"]')} for d in pages}
+            for place in list(places):
+                named = [d for d in pages if pictures[d["path"]] == {Path(place).stem.casefold()}]
+                if len(named) == 1 and bind(place, named[0], "same_name_picture"):
+                    places.remove(place)
+                    pages.remove(named[0])
+            if len(places) == len(pages) == 1:
+                bind(places[0], pages[0], "source_type_size_last")
+
     if structure and len(documents) == len(structure["spine"]):
         # Fill only size-compatible gaps when every established match agrees
         # with the captured sequence. A reader jumping around fails this check.

@@ -33,6 +33,8 @@ _MEDIA = {".xhtml": "application/xhtml+xml", ".html": "application/xhtml+xml",
           ".css": "text/css", ".ttf": "font/ttf", ".otf": "font/otf"}
 _MAPPING_LABELS = {"source_clear_sha256": "원본과 SHA-256 일치 확인",
                    "source_type_size_unique": "형식과 크기의 유일한 조합으로 추정 연결",
+                   "same_name_picture": "같은 이름의 이미지로 추정 연결",
+                   "source_type_size_last": "형식과 크기가 같은 것 중 마지막 하나로 추정 연결",
                    "unique_anchor": "유일한 본문 앵커로 추정 연결",
                    "navigation_label": "목차 제목으로 추정 연결",
                    "source_spine_aligned_gap": "원본 Spine과 수집 순서로 추정 연결",
