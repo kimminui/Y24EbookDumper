@@ -282,6 +282,7 @@ struct Shelves: View {
                 Button(all.count > 1 ? "\(all.count)권 공유…" : "공유…") { act.share(all) }
             }
             if !b.isLive, b.capture != nil { Button(b.url == nil ? "EPUB 만들기" : "EPUB 다시 만들기") { model.rebuild(b) { shelf.reveal($0) } }.disabled(model.working != nil) }
+            if b.kind == .epub, b.url != nil { Button("PDF 만들기") { model.makePDF(b) { shelf.reveal($0) } }.disabled(model.working != nil) }
             let gone = shelf.removable(with: b)
             if !gone.isEmpty {
                 Divider()

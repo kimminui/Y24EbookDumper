@@ -62,11 +62,15 @@ struct Pane: View {
         HStack(spacing: 8) {
             if let u = book.url {
                 Button("열기") { act.open(u) }.buttonStyle(Bordered(main: model.fresh.contains(book.id)))
-                Button("Finder에서 보기") { act.reveal(u) }
-            } else if let c = book.capture { Button("Finder에서 보기") { act.reveal(c) } }
+                Button("Finder") { act.reveal(u) }.help("Finder에서 보기")
+            } else if let c = book.capture { Button("Finder") { act.reveal(c) }.help("Finder에서 보기") }
             if book.capture != nil {
                 Button(book.url == nil ? "EPUB 만들기" : "다시 만들기") { model.rebuild(book) { shelf.reveal($0) } }.disabled(model.working != nil)
                     .help("모아 둔 수집 폴더로 EPUB을 만듭니다")
+            }
+            if book.kind == .epub, book.url != nil {
+                Button("PDF 만들기") { model.makePDF(book) { shelf.reveal($0) } }.disabled(model.working != nil)
+                    .help("책 판형 가운데 그림과 코드가 가장 적게 잘리는 크기로 PDF를 만듭니다")
             }
         }.buttonStyle(Bordered())
     }

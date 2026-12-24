@@ -94,6 +94,13 @@ class Bridge:
             self.controller.inspect_capture(message["path"], message["output"])
         elif name == "rebuild":
             self.controller.rebuild_capture(message["path"], message["output"])
+        elif name == "merge_fonts":
+            from utils.pdf_fonts import merge_fonts
+            try:
+                merge_fonts(message["path"])
+            except Exception as exc:  # The PDF is whole without this, only larger.
+                print(f"merge_fonts: {type(exc).__name__}: {exc}", file=sys.stderr)
+            self.emit({"type": "merged"})
         else:
             raise ValueError(f"unknown command: {name}")
 

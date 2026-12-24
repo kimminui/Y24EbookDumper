@@ -133,6 +133,7 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
             unanswered = max(0, unanswered - 1); ack = (pdf, epub); adopt()
         case .structure(let s): show(s)
         case .export(let r): saved(r)
+        case .merged: break                                     // answers a command of its own process
         case .pdf(let path, let name, let ok, let message):
             if ok {
                 let o = opening.flatMap { ContinuousClock.now - $0.at < .seconds(60) ? $0.name : nil }
@@ -350,6 +351,36 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Makes a PDF of a saved EPUB beside it, on pages of the book format that tears the least of it.
+    public func makePDF(_ book: Book, done: @escaping @MainActor (String) -> Void) {
+        guard working == nil, book.kind == .epub, let from = book.url else { return }
+        working = "PDF 만드는 중"
+        let draft = FileManager.default.temporaryDirectory.appending(path: "seoga-\(UUID().uuidString).pdf")
+        Task {
+            do {
+                let fit = try await writePDF(book, to: draft) { working = $0 }
+                working = "PDF 글꼴 합치는 중"
+                runTool(["cmd": "merge_fonts", "path": draft.path]) { [weak self] _ in           // without it the file is only larger
+                    guard let self, working != nil else { return }
+                    working = nil
+                    do {
+                        let to = vacant(from.deletingPathExtension().appendingPathExtension("pdf"))
+                        try FileManager.default.moveItem(at: draft, to: to)
+                        fresh.insert(to.path); reload()
+                        note("PDF를 만들었습니다: \(to.lastPathComponent) (\(fit.format.name), \(fit.pages)쪽)", feature: "PDF")
+                        if !files.contains(where: { $0.id == to.path }) { opened.insert(readBook(savedFile(to)), at: 0) }    // a book opened from elsewhere
+                        done(to.path)
+                    } catch { pdfFailed(draft, error) }
+                }
+            } catch { pdfFailed(draft, error) }
+        }
+    }
+    private func pdfFailed(_ draft: URL, _ error: any Error) {
+        try? FileManager.default.removeItem(at: draft)
+        working = nil; problem = "PDF를 만들지 못했습니다. \(error.localizedDescription)"
+        note("PDF를 만들지 못했습니다: \(error.localizedDescription)", level: "ERROR", feature: "PDF")
+    }
+
     private func toolFailed(_ e: CoreEvent) {
         let why: String
         switch e {
@@ -431,3 +462,10 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
 func pdfTitle(_ name: String) -> String { isNameless(name) ? "PDF 책" : name.hasSuffix(".pdf") ? String(name.dropLast(4)) : name }
 /// The core names a PDF by its number when it knows no title.
 func isNameless(_ name: String) -> Bool { UUID(uuidString: String(name.prefix(36))) != nil }
+/// The same path, or with a number after the name when something is already there. Nothing is ever replaced.
+func vacant(_ url: URL) -> URL {
+    let folder = url.deletingLastPathComponent(), stem = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+    var to = url, n = 2
+    while FileManager.default.fileExists(atPath: to.path) { to = folder.appending(path: "\(stem) (\(n)).\(ext)"); n += 1 }
+    return to
+}
