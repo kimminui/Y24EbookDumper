@@ -134,6 +134,47 @@ private let files = [
     s.pick(pictures[2]); #expect(s.shown(b)?.path == "Images/z.jpg")
 }
 
+@MainActor @Test func deletedBooksGoToTheTrashAndComeBack() async throws {
+    let dir = try folder(), bin = try folder(), other = try folder(), fm = FileManager.default
+    for n in ["가", "나", "다"] { _ = try epub(files, in: dir, name: n + ".epub"); try Data("{}".utf8).write(to: dir.appending(path: n + ".report.json")) }
+    try Data("x".utf8).write(to: dir.appending(path: "나.pdf"))
+    let m = AppModel(output: dir, captures: dir), s = Shelf(model: m, sort: .title)
+    m.toTrash = { u in
+        if u.lastPathComponent == "다.epub" { throw CocoaError(.fileWriteNoPermission) }
+        let to = bin.appending(path: UUID().uuidString); try fm.moveItem(at: u, to: to); return to
+    }
+    m.reload()
+    func names() -> [String] { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }.map(\.precomposedStringWithCanonicalMapping).sorted() }
+    let all = names(), id = { (n: String) in m.files.first { $0.url.lastPathComponent == n }!.id }
+    let ga = id("가.epub"), pdf = id("나.pdf"), da = id("다.epub")
+
+    #expect(s.removable.isEmpty && m.remove([]).isEmpty)
+    s.select(pdf); let one = m.remove(s.removable); s.removed(one.books)
+    #expect(names() == all.filter { $0 != "나.pdf" } && s.current == nil && s.removable.isEmpty)          // the report is the EPUB's
+    m.restore(one); s.restored(one.books); #expect(names() == all && s.current?.id == pdf)
+
+    s.select(ga); s.click(s.books.first { $0.id == da }!, adding: true)
+    #expect(s.removable.count == 2 && s.removable(with: s.books.first { $0.id == pdf }!).map(\.id) == [pdf])
+    let two = m.remove(s.removable); s.removed(two.books)
+    #expect(two.books == [ga] && names() == all.filter { !$0.hasPrefix("가") } && m.problem?.contains("휴지통으로") == true)
+
+    // Something new under the old name stays.
+    m.problem = nil; try Data("new".utf8).write(to: dir.appending(path: "가.epub")); m.restore(two)
+    #expect(m.problem != nil); #expect(try Data(contentsOf: dir.appending(path: "가.epub")) == Data("new".utf8))
+
+    // A file from elsewhere is only taken off the shelf.
+    let far = try epub(files, in: other), opened = m.open(epub: far)
+    s.select(opened); let closed = m.remove(s.removable); s.removed(closed.books)
+    #expect(fm.fileExists(atPath: far.path) && m.opened.isEmpty)
+    m.restore(closed); #expect(m.opened.map(\.id) == [opened])
+}
+
+@MainActor @Test func theBookBeingGatheredCannotBeDeleted() {
+    let (m, s) = gathering()
+    m.apply(snapshot(2, of: 5)); s.show(.live)
+    #expect(s.current?.isLive == true && s.removable.isEmpty && s.removable(with: s.books[0]).isEmpty && m.remove(s.books).isEmpty && m.live != nil)
+}
+
 @Test func aDamagedFileIsAProblemNotACrash() throws {
     let dir = try folder(), whole = try Data(contentsOf: try epub(files, in: dir))
     let url = dir.appending(path: "나.epub")

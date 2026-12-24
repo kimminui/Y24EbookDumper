@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Y24Kit
 
-@MainActor final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+@MainActor final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let defaults = UserDefaults.standard
     private lazy var project = URL(filePath: defaults.string(forKey: "project")
         ?? Bundle.main.object(forInfoDictionaryKey: "Y24Project") as? String ?? FileManager.default.currentDirectoryPath)
@@ -133,7 +133,8 @@ import Y24Kit
                 openEpub: { [weak self] in self?.openEpub() }, openCapture: { [weak self] in self?.openCapture() },
                 changeOutput: { [weak self] in self?.choose("책을 저장할 폴더를 고르세요", from: self?.model.output) { self?.model.setFolders(output: $0) } },
                 changeCaptures: { [weak self] in self?.choose("수집한 데이터를 둘 폴더를 고르세요", from: self?.model.captures) { self?.model.setFolders(captures: $0) } },
-                share: { [weak self] in self?.share($0) }, drop: { [weak self] in self?.application(NSApp, open: $0) })))
+                share: { [weak self] in self?.share($0) }, drop: { [weak self] in self?.application(NSApp, open: $0) },
+                remove: { [weak self] in self?.remove($0) })))
             w.contentMinSize = NSSize(width: 820, height: 560)
             w.setContentSize(NSSize(width: 1160, height: 760)); w.center(); w.setFrameAutosaveName("shelf")
             window = w
@@ -164,6 +165,29 @@ import Y24Kit
         case .open(let p): NSWorkspace.shared.open(URL(filePath: p))
         case .reveal(let p): NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: p)])
         }
+    }
+
+    // MARK: deleting
+
+    private func remove(_ books: [Book]) {
+        let gone = model.remove(books)
+        guard !gone.isEmpty else { return }
+        shelf.removed(gone.books)
+        window?.undoManager?.registerUndo(withTarget: self) { d in
+            d.model.restore(gone); d.shelf.restored(gone.books)
+            d.window?.undoManager?.registerUndo(withTarget: d) { d in d.remove(d.shelf.books(gone.books)) }        // redo
+        }
+    }
+    private var isTyping: Bool { window?.firstResponder is NSText }
+    /// While the user types in a search field, ⌘⌫ belongs to the text.
+    @objc func removeBooks(_ sender: NSMenuItem) {
+        if isTyping { if sender.keyEquivalent == "\u{8}" { NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: sender) } }
+        else { remove(shelf.removable) }
+    }
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        guard i.action == #selector(removeBooks) else { return true }
+        guard let window, window.isKeyWindow, window.attachedSheet == nil else { return false }
+        return isTyping || !shelf.isLarge && !shelf.removable.isEmpty
     }
 
     // MARK: files
@@ -249,8 +273,11 @@ appItem.submenu = appMenu; menu.addItem(appItem)
     i.submenu = m; menu.addItem(i)
 }
 addMenu("파일", [("EPUB 파일 열기…", #selector(Delegate.openEpub), "o"), ("수집 폴더 열기…", #selector(Delegate.openCapture), "O"),
+               ("휴지통으로 이동", #selector(Delegate.removeBooks), "\u{8}"), ("휴지통으로 이동", #selector(Delegate.removeBooks), "d"),
                ("창 닫기", #selector(NSWindow.performClose(_:)), "w")])
-addMenu("편집", [("오려두기", #selector(NSText.cut(_:)), "x"), ("복사하기", #selector(NSText.copy(_:)), "c"),
+// ⌘D does the same as Finder's ⌘⌫, without a second line in the menu.
+if let second = menu.items.last?.submenu?.items.first(where: { $0.keyEquivalent == "d" }) { second.isHidden = true; second.allowsKeyEquivalentWhenHidden = true }
+addMenu("편집", [("실행 취소", Selector(("undo:")), "z"), ("다시 실행", Selector(("redo:")), "Z"), ("오려두기", #selector(NSText.cut(_:)), "x"), ("복사하기", #selector(NSText.copy(_:)), "c"),
                ("붙여넣기", #selector(NSText.paste(_:)), "v"), ("모두 선택", #selector(NSText.selectAll(_:)), "a")])
 addMenu("윈도우", [("최소화", #selector(NSWindow.performMiniaturize(_:)), "m"), ("확대/축소", #selector(NSWindow.performZoom(_:)), ""),
                 ("전체 화면", #selector(NSWindow.toggleFullScreen(_:)), "f")])

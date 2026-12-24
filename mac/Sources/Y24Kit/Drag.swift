@@ -25,7 +25,9 @@ struct DragArea: NSViewRepresentable {
             guard let press else { return }
             self.press = nil
             if window?.isKeyWindow == false { NSApp.activate(); window?.makeKeyAndOrderFront(nil) }       // the ordering put off above
-            if bounds.contains(convert(e.locationInWindow, from: nil)) { click(press.modifierFlags) }
+            guard bounds.contains(convert(e.locationInWindow, from: nil)) else { return }
+            window?.makeFirstResponder(nil)         // out of a search field, so that the keys work the book again
+            click(press.modifierFlags)
         }
         override func mouseDragged(with e: NSEvent) {
             guard let press, hypot(e.locationInWindow.x - press.locationInWindow.x, e.locationInWindow.y - press.locationInWindow.y) >= 4 else { return }

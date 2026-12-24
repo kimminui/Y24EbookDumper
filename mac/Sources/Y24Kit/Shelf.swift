@@ -128,6 +128,22 @@ import PDFKit
     }
     func unmark() { marked = [] }
 
+    /// What the delete command takes away. The book being gathered has no file of its own yet.
+    public func books(_ ids: [String]) -> [Book] { books.filter { ids.contains($0.id) } }
+    public var removable: [Book] { (marked.isEmpty ? [current].compactMap { $0 } : books.filter { marked.contains($0.id) }).filter { !$0.isLive } }
+    func removable(with b: Book) -> [Book] { isChosen(b) ? removable : b.isLive ? [] : [b] }
+    /// Nothing stays selected afterwards, so that pressing the keys twice does not take the next book as well.
+    public func removed(_ ids: [String]) {
+        marked.subtract(ids)
+        if marked.count < 2 { marked = [] }
+        if let s = selected, ids.contains(s) || s == "live" && model.liveOutput.map(ids.contains) == true { selected = nil; isLarge = false }
+    }
+    public func restored(_ ids: [String]) {
+        filter = .all
+        if let first = ids.first { select(first, pane: showsPane) }
+        if ids.count > 1 { marked = Set(ids) }
+    }
+
     /// From the menu bar or a notice: bring this book up whatever was on screen.
     public func reveal(_ id: String) { filter = .all; isLarge = false; select(id) }
 

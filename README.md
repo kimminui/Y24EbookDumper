@@ -54,7 +54,7 @@
     <td width="50%" valign="top">
       <img src="docs/images/select.png" alt="책 세 권을 함께 고른 화면과 PDF 목차">
       <h3>여러 권을 한 번에</h3>
-      <kbd>⌘</kbd>을 누른 채 표지를 눌러 여러 권을 고르고, 맥의 공유 메뉴로 내 다른 기기에 보냅니다. PDF도 목차가 있으면 함께 보여 줍니다.
+      <kbd>⌘</kbd>을 누른 채 표지를 눌러 여러 권을 고르고, 맥의 공유 메뉴로 내 다른 기기에 보냅니다. PDF도 목차가 있으면 함께 보여 줍니다. <kbd>⌘</kbd><kbd>⌫</kbd>이나 <kbd>⌘</kbd><kbd>D</kbd>로 휴지통에 보내고 <kbd>⌘</kbd><kbd>Z</kbd>로 되돌립니다.
     </td>
     <td width="50%" valign="top">
       <p align="center"><img src="docs/images/panel.png" alt="메뉴 막대에서 여는 작은 창: 연결 상태, 감지 스위치, 모으는 책" width="62%"></p>
@@ -156,7 +156,7 @@ EPUB은 한 번 연결한 동안 한 권만 받습니다. 저장을 마치면 �
 
 ```sh
 .venv-1/bin/python -m unittest discover -s tests   # 감지 코어 테스트 62개
-mac/build.sh test                                  # 앱 테스트 37개
+mac/build.sh test                                  # 앱 테스트 39개
 mac/build.sh                                       # mac/Seoga.app 만들기
 mac/package.sh                                     # 앱까지 담은 zip 만들기
 ```

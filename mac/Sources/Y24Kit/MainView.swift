@@ -6,11 +6,12 @@ import SwiftUI
     public var open: (URL) -> Void, reveal: (URL) -> Void
     public var openEpub: () -> Void, openCapture: () -> Void
     public var changeOutput: () -> Void, changeCaptures: () -> Void
-    public var share: ([Book]) -> Void, drop: ([URL]) -> Void
+    public var share: ([Book]) -> Void, drop: ([URL]) -> Void, remove: ([Book]) -> Void
     public init(open: @escaping (URL) -> Void, reveal: @escaping (URL) -> Void, openEpub: @escaping () -> Void, openCapture: @escaping () -> Void,
-                changeOutput: @escaping () -> Void, changeCaptures: @escaping () -> Void, share: @escaping ([Book]) -> Void, drop: @escaping ([URL]) -> Void) {
+                changeOutput: @escaping () -> Void, changeCaptures: @escaping () -> Void, share: @escaping ([Book]) -> Void, drop: @escaping ([URL]) -> Void,
+                remove: @escaping ([Book]) -> Void) {
         self.open = open; self.reveal = reveal; self.openEpub = openEpub; self.openCapture = openCapture
-        self.changeOutput = changeOutput; self.changeCaptures = changeCaptures; self.share = share; self.drop = drop
+        self.changeOutput = changeOutput; self.changeCaptures = changeCaptures; self.share = share; self.drop = drop; self.remove = remove
     }
 }
 
@@ -160,6 +161,8 @@ struct TopBar: View {
                 .popover(isPresented: $shelf.showsLog, arrowEdge: .bottom) { LogList(model: model, shelf: shelf) }
             Button { act.share(shelf.chosen) } label: { Image(systemName: "square.and.arrow.up") }.buttonStyle(Quiet()).disabled(shelf.chosen.isEmpty)
                 .help("선택한 책 공유 (⌘을 누른 채 표지를 누르면 여러 권을 고릅니다)").accessibilityLabel("공유")
+            Button { act.remove(shelf.removable) } label: { Image(systemName: "trash") }.buttonStyle(Quiet()).disabled(shelf.removable.isEmpty || shelf.isLarge)
+                .help("선택한 책을 휴지통으로 이동 (⌘⌫ 또는 ⌘D)").accessibilityLabel("휴지통으로 이동")
             Button { shelf.togglePane() } label: { Image(systemName: "sidebar.right") }
                 .buttonStyle(Quiet(on: shelf.showsPane && shelf.current != nil)).help("책 정보").accessibilityLabel("책 정보")
         }.padding(.leading, 28).padding(.trailing, 14).frame(height: barHeight)
@@ -279,6 +282,11 @@ struct Shelves: View {
                 Button(all.count > 1 ? "\(all.count)권 공유…" : "공유…") { act.share(all) }
             }
             if !b.isLive, b.capture != nil { Button(b.url == nil ? "EPUB 만들기" : "EPUB 다시 만들기") { model.rebuild(b) { shelf.reveal($0) } }.disabled(model.working != nil) }
+            let gone = shelf.removable(with: b)
+            if !gone.isEmpty {
+                Divider()
+                Button(!model.files.contains { $0.id == b.id } ? "책장에서 빼기" : gone.count > 1 ? "\(gone.count)권 휴지통으로 이동" : "휴지통으로 이동") { act.remove(gone) }
+            }
         }
     }
 

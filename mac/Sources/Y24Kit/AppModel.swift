@@ -252,6 +252,51 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
         if log.count > 500 { log.removeFirst(log.count - 500) }
     }
 
+    // MARK: taking books off the shelf
+
+    /// What was taken away, so that it can be brought back.
+    public struct Removal: Sendable {
+        var files: [(from: URL, trash: URL)] = [], closed: [Book] = []
+        public var isEmpty: Bool { files.isEmpty && closed.isEmpty }
+        public var books: [String] { files.map(\.from.path).filter { !$0.hasSuffix(".report.json") } + closed.map(\.id) }
+    }
+    /// Moves one file to the Trash and tells where it went.
+    @ObservationIgnored var toTrash: (URL) throws -> URL = {
+        var there: NSURL?
+        try FileManager.default.trashItem(at: $0, resultingItemURL: &there)
+        guard let there else { throw CocoaError(.fileNoSuchFile) }
+        return there as URL
+    }
+
+    /// Saved books go to the Trash together with the core's report. The pieces they were gathered from stay.
+    /// Books opened from elsewhere only leave the shelf; their files are not ours to throw away.
+    public func remove(_ books: [Book]) -> Removal {
+        var out = Removal(), failed: [String] = []
+        for b in books where !b.isLive {
+            guard let url = b.url, files.contains(where: { $0.id == b.id }) else {
+                if opened.contains(where: { $0.id == b.id }) { opened.removeAll { $0.id == b.id }; out.closed.append(b) }
+                continue
+            }
+            do { out.files.append((url, try toTrash(url))) } catch { failed.append("\(b.title): \(error.localizedDescription)"); continue }
+            let report = url.deletingPathExtension().appendingPathExtension("report.json")
+            if b.kind == .epub, FileManager.default.fileExists(atPath: report.path), let there = try? toTrash(report) { out.files.append((report, there)) }
+            fresh.remove(b.id); note("휴지통으로 옮겼습니다: \(url.lastPathComponent)", feature: b.kind.rawValue)
+        }
+        if !failed.isEmpty { problem = "휴지통으로 옮기지 못했습니다.\n" + failed.joined(separator: "\n") }
+        reload()
+        return out
+    }
+    /// Never over a file that has taken the place meanwhile.
+    public func restore(_ r: Removal) {
+        var failed: [String] = []
+        for f in r.files {
+            do { try FileManager.default.moveItem(at: f.trash, to: f.from) } catch { failed.append("\(f.from.lastPathComponent): \(error.localizedDescription)") }
+        }
+        for b in r.closed.reversed() where !opened.contains(where: { $0.id == b.id }) { opened.insert(b, at: 0) }
+        if !failed.isEmpty { problem = "휴지통에서 되돌리지 못했습니다.\n" + failed.joined(separator: "\n") }
+        reload()
+    }
+
     // MARK: folders and other files
 
     public func setFolders(output: URL? = nil, captures: URL? = nil) {
