@@ -96,8 +96,8 @@ public enum CoreEvent: Sendable {
     case pdf(path: String, name: String, saved: Bool, message: String)
     /// The viewer is about to show this PDF book.
     case book(BookName)
-    /// The fonts of a PDF were put together.
-    case merged
+    /// The pages of a PDF were bound to one file.
+    case bound
     case log(time: String, level: String, feature: String, message: String)
     case bye(clean: Bool)
     case unreadable(String)
@@ -123,7 +123,7 @@ public func decodeEvent(_ line: Data) -> CoreEvent {
     case "export": if let r = e.report { return .export(r) }
     case "pdf": return .pdf(path: e.path ?? "", name: e.name ?? "", saved: e.status == "saved", message: e.message ?? "")
     case "book": return .book(BookName(title: e.title ?? "", author: e.author ?? ""))
-    case "merged": return .merged
+    case "bound": return .bound
     case "log": return .log(time: e.time ?? "", level: e.level ?? "INFO", feature: e.feature ?? "", message: e.message ?? "")
     case "bye": return .bye(clean: e.clean ?? false)
     default: break

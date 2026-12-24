@@ -4,7 +4,9 @@
 책 한 권이면 수백 MB가 됩니다. 조각들은 같은 글자 번호(CID)를 쓰므로, 글자 모양을 모아 하나로 만들어 함께 쓰게 합니다.
 """
 import os
-import tempfile
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from threading import Semaphore
 
 import pikepdf
 
@@ -25,6 +27,17 @@ def _index(data, at):
     if ends != sorted(ends) or base + ends[-1] > len(data):
         raise ValueError("CFF INDEX")
     return [data[base + a:base + b] for a, b in zip(ends, ends[1:])], base + ends[-1]
+
+
+def _block(data, at):
+    """CFF INDEX 하나를 풀지 않고 통째로."""
+    count = int.from_bytes(data[at:at + 2], "big")
+    size = data[at + 2] if count else 0
+    last = at + 3 + count * size
+    end = at + 2 + (count + 1) * size + int.from_bytes(data[last:last + size], "big") if count else at + 2
+    if end > len(data) or count and not 1 <= size <= 4:
+        raise ValueError("CFF INDEX")
+    return data[at:end]
 
 
 def _write_index(items):
@@ -76,12 +89,13 @@ def _write_dict(entries, values):
     return out
 
 
-def read_cid_cff(data):
-    """CID 글꼴의 공통 부분과 {CID: (글자 모양, 글꼴 사전)}."""
+def read_cid_cff(data, known=None):
+    """CID 글꼴의 공통 부분과 {CID: (글자 모양, 글꼴 사전)}. 조각마다 되풀이되는 큰 부분은 known에 하나만 둡니다."""
+    known = {} if known is None else known
     names, at = _index(data, data[2])
     tops, at = _index(data, at)
-    strings, at = _index(data, at)
-    shared, _ = _index(data, at)
+    strings = _block(data, at)
+    shared = _block(data, at + len(strings))
     top = _dict(tops[0])
     where = {op: n[-1] for op, _, n in top if n}
     if len(names) != 1 or any(op not in where for op in OFFSETS):
@@ -95,9 +109,10 @@ def read_cid_cff(data):
         size, offset = next(n for op, _, n in entries if op == PRIVATE)
         private = data[offset:offset + size]
         local = next((n[0] for op, _, n in _dict(private) if op == SUBRS), None)
-        subrs = tuple(_index(data, offset + local)[0]) if local else None
+        subrs = _block(data, offset + local) if local else None
         # 위치는 조각마다 다르므로 비교하지 않게 0으로 둡니다. 쓸 때 다시 정합니다.
-        kinds.append((_write_dict(entries, {PRIVATE: [0, 0]}), _write_dict(_dict(private), {SUBRS: [0]}), subrs))
+        kind = (_write_dict(entries, {PRIVATE: [0, 0]}), _write_dict(_dict(private), {SUBRS: [0]}), subrs)
+        kinds.append(known.setdefault(kind, kind))
 
     at, cids = where[CHARSET], [0]
     form, at = data[at], at + 1
@@ -121,7 +136,7 @@ def read_cid_cff(data):
         raise ValueError("CFF FDSelect")
     if len(cids) != count or len(select) != count:
         raise ValueError("CFF 글자 수")
-    fixed = (tuple((op, raw) for op, raw, _ in top if op not in OFFSETS and op != CID_COUNT), tuple(strings), tuple(shared))
+    fixed = (tuple((op, raw) for op, raw, _ in top if op not in OFFSETS and op != CID_COUNT), strings, shared)
     return names[0], top, fixed, {c: (shape, kinds[k]) for c, shape, k in zip(cids, shapes, select)}
 
 
@@ -133,7 +148,7 @@ def write_cid_cff(name, top, fixed, glyphs):
         raise ValueError("CFF 합치기")
     number = {k: n for n, k in enumerate(kinds)}
     head = bytes([1, 0, 4, 4]) + _write_index([name])
-    middle = _write_index(list(fixed[1])) + _write_index(list(fixed[2]))
+    middle = fixed[1] + fixed[2]
     values = {op: [0] for op in OFFSETS} | {CID_COUNT: [cids[-1] + 1]}
     size = len(head) + len(_write_index([_write_dict(top, values)])) + len(middle)
 
@@ -151,68 +166,67 @@ def write_cid_cff(name, top, fixed, glyphs):
             length = len(_write_dict(entries, {SUBRS: [0]}))
             private = _write_dict(entries, {SUBRS: [length]})
         fonts.append(_write_dict(_dict(item), {PRIVATE: [len(private), size + len(body)]}))
-        body += private + (_write_index(list(subrs)) if subrs is not None else b"")
+        body += private + (subrs or b"")
     values[FD_ARRAY] = [size + len(body)]
     body += _write_index(fonts)
     return head + _write_index([_write_dict(top, values)]) + middle + body
 
 
-def merge_fonts(path):
-    """같은 글꼴의 조각을 합쳐 파일을 다시 씁니다. 합치지 못하는 글꼴은 그대로 둡니다. 합친 글꼴 수를 돌려줍니다."""
-    with pikepdf.open(path) as pdf:
-        groups, parsed = {}, {}
+def _program(raw, packed, known):
+    try:
+        return read_cid_cff(zlib.decompress(raw) if packed else raw, known)
+    except (ValueError, IndexError, StopIteration, TypeError, zlib.error):
+        return None
+
+
+def merge_fonts(pdf):
+    """열려 있는 PDF에서 같은 글꼴의 조각을 합칩니다. 합치지 못하는 글꼴은 그대로 둡니다. 합친 글꼴 수를 돌려줍니다."""
+    fonts, waiting, known, room = [], {}, {}, Semaphore(8)      # 풀지 못한 조각이 메모리에 쌓이지 않게 합니다
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:      # 압축을 푸는 동안에는 여러 개가 함께 돕니다
         for font in pdf.objects:
             if not isinstance(font, pikepdf.Dictionary) or font.get("/Type") != "/Font" or font.get("/Subtype") != "/Type0":
                 continue
-            inner = font["/DescendantFonts"][0]
-            program = inner.get("/FontDescriptor", {}).get("/FontFile3")
+            program = font["/DescendantFonts"][0].get("/FontDescriptor", {}).get("/FontFile3")
             if program is None or program.get("/Subtype") != "/CIDFontType0C" or "+" not in str(font["/BaseFont"]):
                 continue
             key = program.objgen
-            try:
-                if key not in parsed:
-                    parsed[key] = read_cid_cff(program.read_bytes())
-            except (ValueError, IndexError, StopIteration, TypeError):
-                continue
+            if key not in waiting:
+                packed = program.get("/Filter") == "/FlateDecode" and "/DecodeParms" not in program
+                room.acquire()
+                waiting[key] = pool.submit(_program, program.read_raw_bytes() if packed else program.read_bytes(), packed, known)
+                waiting[key].add_done_callback(lambda _: room.release())
+            fonts.append((font, key))
+        parsed = {key: job.result() for key, job in waiting.items()}
+
+    groups = {}
+    for font, key in fonts:
+        if parsed[key]:
             name = str(font["/BaseFont"]).split("+", 1)[1]
             groups.setdefault((name, str(font["/Encoding"]), parsed[key][2]), []).append((font, key))
-        merged = 0
-        for (name, _, fixed), members in groups.items():
-            if len({key for _, key in members}) < 2:
-                continue
-            glyphs, clash = {}, False
-            for key in {key for _, key in members}:
-                for cid, glyph in parsed[key][3].items():
-                    clash |= glyphs.setdefault(cid, glyph) != glyph
-            if clash:
-                continue
-            first, key = members[0]
-            try:
-                data = write_cid_cff(parsed[key][0], parsed[key][1], fixed, glyphs)
-                if read_cid_cff(data)[3].keys() != glyphs.keys():
-                    continue
-            except (ValueError, IndexError, StopIteration, OverflowError):
-                continue
-            program = pdf.make_stream(data, Subtype=pikepdf.Name.CIDFontType0C)
-            called = first["/BaseFont"]
-            for font, _ in members:
-                inner = font["/DescendantFonts"][0]
-                inner["/FontDescriptor"]["/FontFile3"] = program
-                inner["/FontDescriptor"]["/FontName"] = called
-                inner["/BaseFont"] = called
-                font["/BaseFont"] = called
-                if "/CIDSet" in inner["/FontDescriptor"]:
-                    del inner["/FontDescriptor"]["/CIDSet"]
-            merged += 1
-        if not merged:
-            return 0
-        handle, temporary = tempfile.mkstemp(suffix=".pdf", dir=os.path.dirname(os.path.abspath(path)))
-        os.close(handle)
+    merged = 0
+    for (_, _, fixed), members in groups.items():
+        keys = list(dict.fromkeys(key for _, key in members))
+        if len(keys) < 2:
+            continue
+        glyphs = {}
+        if any(glyphs.setdefault(cid, glyph) != glyph for key in keys for cid, glyph in parsed[key][3].items()):
+            continue
+        first, key = members[0]
         try:
-            pdf.remove_unreferenced_resources()
-            pdf.save(temporary, object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True)
-        except BaseException:
-            os.unlink(temporary)
-            raise
-    os.replace(temporary, path)
+            data = write_cid_cff(parsed[key][0], parsed[key][1], fixed, glyphs)
+            if read_cid_cff(data)[3].keys() != glyphs.keys():
+                continue
+        except (ValueError, IndexError, StopIteration, OverflowError):
+            continue
+        program = pdf.make_stream(data, Subtype=pikepdf.Name.CIDFontType0C)
+        called = first["/BaseFont"]
+        for font, _ in members:
+            inner = font["/DescendantFonts"][0]
+            inner["/FontDescriptor"]["/FontFile3"] = program
+            inner["/FontDescriptor"]["/FontName"] = called
+            inner["/BaseFont"] = called
+            font["/BaseFont"] = called
+            if "/CIDSet" in inner["/FontDescriptor"]:
+                del inner["/FontDescriptor"]["/CIDSet"]
+        merged += 1
     return merged
