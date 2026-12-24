@@ -58,26 +58,41 @@ private func lines(_ n: Int) -> [Span] { (0..<n).map { Span(top: Double($0) * 10
     zip.executableURL = URL(filePath: "/usr/bin/zip"); zip.currentDirectoryURL = dir.appending(path: "in"); zip.arguments = ["-qr", from.path, "."]
     try zip.run(); zip.waitUntilExit()
 
+    // The pages, their places and the frame around them.
+    let book = readBook(SavedFile(url: from, date: .now, size: 1)), out = dir.appending(path: "out")
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    var all: [Fit] = []
+    let best = try await layPages(book, in: out, weighed: { all = $0 }) { _ in }
+    #expect(all.first!.broken > 0 && best.torn == all.map(\.torn).min())
+    let plan = try JSONDecoder().decode([Placed].self, from: Data(contentsOf: out.appending(path: "plan.json")))
+    let whole = plan.map { PDFDocument(url: out.appending(path: $0.file))?.string ?? "" }.joined()
+    for n in 1...60 { #expect(whole.components(separatedBy: "문단 \(n) ").count == 2) }      // in order, nothing lost at the page ends, nothing twice
+    #expect(plan.count == best.pages && plan.map(\.file).prefix(3) == ["0-0.pdf", "1-0.pdf", "1-1.pdf"])
+    let d = try #require(PDFDocument(url: out.appending(path: "frame.pdf")))
+    let paper = try #require(d.page(at: 0)).bounds(for: .mediaBox)
+    #expect(d.pageCount == plan.count && abs(paper.width - best.format.width * 72 / 25.4) < 1)
+    #expect(d.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "책 하나")
+    let part = d.outlineRoot?.child(at: 0), chapter = part?.child(at: 0)
+    #expect(part?.label == "1부" && chapter?.label == "1장" && chapter?.destination?.page.map { d.index(for: $0) } == 1)
+
+    // The app has the core bind them, and puts the result beside the book.
     let m = AppModel(output: dir, captures: dir)
     m.reload()
-    var sent: [String] = [], made: [String] = [], all: [Fit] = []
-    m.runTool = { c, answer in sent.append(c["cmd"] as! String); answer(.merged) }
-    let book = readBook(try #require(m.files.first))
+    var sent: [String] = [], made: [String] = [], folder = "", works = true
+    m.runTool = { c, answer in
+        sent.append(c["cmd"] as! String); folder = c["path"] as! String
+        guard works else { answer(.log(time: "", level: "ERROR", feature: "PDF", message: "묶지 못함")); return }
+        try? FileManager.default.copyItem(atPath: folder + "/frame.pdf", toPath: c["output"] as! String); answer(.bound)
+    }
     m.makePDF(book) { made.append($0) }
     #expect(m.working != nil)
     m.makePDF(book) { made.append($0) }                                              // one at a time
     for _ in 0..<300 where m.working != nil { try await Task.sleep(for: .milliseconds(50)) }
-    #expect(m.problem == nil && sent == ["merge_fonts"] && made == [dir.appending(path: "책 하나.pdf").path])
-    #expect(m.files.count == 2 && m.log.last?.text.contains("쪽") == true)
-
-    let d = try #require(PDFDocument(url: dir.appending(path: "책 하나.pdf"))), whole = (0..<d.pageCount).map { d.page(at: $0)!.string ?? "" }.joined()
-    #expect(d.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String == "책 하나")
-    for n in 1...60 { #expect(whole.components(separatedBy: "문단 \(n) ").count == 2) }      // nothing lost at the page ends, nothing twice
-    let part = d.outlineRoot?.child(at: 0), chapter = part?.child(at: 0)
-    #expect(part?.label == "1부" && chapter?.label == "1장" && chapter?.destination?.page.map { d.index(for: $0) } == 1)
-
-    let best = try await writePDF(book, to: dir.appending(path: "b.pdf"), weighed: { all = $0 }) { _ in }
-    let size = try #require(d.page(at: 0)).bounds(for: .mediaBox)
-    #expect(abs(size.width - best.format.width * 72 / 25.4) < 1 && all.first!.broken > 0 && best.torn == all.map(\.torn).min())
+    #expect(m.problem == nil && sent == ["bind_pdf"] && made == [dir.appending(path: "책 하나.pdf").path])
+    #expect(m.files.count == 2 && m.log.last?.text.contains("쪽") == true && !FileManager.default.fileExists(atPath: folder))
     #expect(vacant(dir.appending(path: "책 하나.pdf")).lastPathComponent == "책 하나 (2).pdf")
+    works = false
+    m.makePDF(book) { made.append($0) }
+    for _ in 0..<300 where m.working != nil { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(m.problem?.contains("묶지 못함") == true && made.count == 1 && m.files.count == 2 && !FileManager.default.fileExists(atPath: folder))
 }

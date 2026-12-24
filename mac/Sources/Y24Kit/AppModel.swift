@@ -133,7 +133,7 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
             unanswered = max(0, unanswered - 1); ack = (pdf, epub); adopt()
         case .structure(let s): show(s)
         case .export(let r): saved(r)
-        case .merged: break                                     // answers a command of its own process
+        case .bound: break                                      // answers a command of its own process
         case .pdf(let path, let name, let ok, let message):
             if ok {
                 let o = opening.flatMap { ContinuousClock.now - $0.at < .seconds(60) ? $0.name : nil }
@@ -355,29 +355,37 @@ public struct SavedFile: Identifiable, Equatable, Sendable {
     public func makePDF(_ book: Book, done: @escaping @MainActor (String) -> Void) {
         guard working == nil, book.kind == .epub, let from = book.url else { return }
         working = "PDF 만드는 중"
-        let draft = FileManager.default.temporaryDirectory.appending(path: "seoga-\(UUID().uuidString).pdf")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "seoga-\(UUID().uuidString)"), draft = folder.appending(path: "book.pdf")
         Task {
             do {
-                let fit = try await writePDF(book, to: draft) { working = $0 }
-                working = "PDF 글꼴 합치는 중"
-                runTool(["cmd": "merge_fonts", "path": draft.path]) { [weak self] _ in           // without it the file is only larger
-                    guard let self, working != nil else { return }
-                    working = nil
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let fit = try await layPages(book, in: folder) { self.working = $0 }
+                working = "PDF 묶는 중"
+                runTool(["cmd": "bind_pdf", "path": folder.path, "output": draft.path]) { e in
+                    guard self.working != nil else { return }
                     do {
+                        switch e {
+                        case .bound: break
+                        case .log(_, _, _, let why): throw Zip.Failure(errorDescription: why)
+                        default: throw Zip.Failure(errorDescription: "작업이 끝나기 전에 멈췄습니다.")
+                        }
                         let to = vacant(from.deletingPathExtension().appendingPathExtension("pdf"))
                         try FileManager.default.moveItem(at: draft, to: to)
-                        fresh.insert(to.path); reload()
-                        note("PDF를 만들었습니다: \(to.lastPathComponent) (\(fit.format.name), \(fit.pages)쪽)", feature: "PDF")
-                        if !files.contains(where: { $0.id == to.path }) { opened.insert(readBook(savedFile(to)), at: 0) }    // a book opened from elsewhere
+                        self.pdfEnded(folder)
+                        self.fresh.insert(to.path); self.reload()
+                        self.note("PDF를 만들었습니다: \(to.lastPathComponent) (\(fit.format.name), \(fit.pages)쪽)", feature: "PDF")
+                        if !self.files.contains(where: { $0.id == to.path }) { self.opened.insert(readBook(self.savedFile(to)), at: 0) }    // a book opened from elsewhere
                         done(to.path)
-                    } catch { pdfFailed(draft, error) }
+                    } catch { self.pdfEnded(folder, error) }
                 }
-            } catch { pdfFailed(draft, error) }
+            } catch { pdfEnded(folder, error) }
         }
     }
-    private func pdfFailed(_ draft: URL, _ error: any Error) {
-        try? FileManager.default.removeItem(at: draft)
-        working = nil; problem = "PDF를 만들지 못했습니다. \(error.localizedDescription)"
+    private func pdfEnded(_ folder: URL, _ error: (any Error)? = nil) {
+        try? FileManager.default.removeItem(at: folder)
+        working = nil
+        guard let error else { return }
+        problem = "PDF를 만들지 못했습니다. \(error.localizedDescription)"
         note("PDF를 만들지 못했습니다: \(error.localizedDescription)", level: "ERROR", feature: "PDF")
     }
 

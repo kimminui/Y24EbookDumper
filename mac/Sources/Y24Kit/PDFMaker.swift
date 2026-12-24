@@ -59,11 +59,11 @@ import WebKit
                             picture: raw.picture.map { CGRect(x: $0[0], y: $0[1], width: $0[2] - $0[0], height: $0[3] - $0[1]) })
     }
 
-    func slice(_ r: CGRect) async throws -> CGPDFPage? {
+    /// Part of the chapter as a PDF of one page.
+    func slice(_ r: CGRect) async throws -> Data {
         let c = WKPDFConfiguration()
         c.rect = r
-        let data = try await web.pdf(configuration: c)
-        return CGDataProvider(data: data as CFData).flatMap { CGPDFDocument($0) }?.page(at: 1)
+        return try await web.pdf(configuration: c)
     }
 
     static let measure = """
@@ -154,63 +154,85 @@ import WebKit
     """
 }
 
-/// Writes a book as a PDF in the format that tears the least of it.
+/// Hands out numbered jobs to several presses at once. The first failure ends all of them.
+@MainActor private func share(_ count: Int, among presses: [BookPress], _ work: @escaping @MainActor (BookPress, Int) async throws -> Void) async throws {
+    var next = 0, failure: (any Error)?
+    let all = presses.map { press in
+        Task { @MainActor in
+            while failure == nil, next < count {
+                let n = next; next += 1
+                do { try await work(press, n) } catch { failure = error }
+            }
+        }
+    }
+    for t in all { await t.value }
+    if let failure { throw failure }
+}
+
+/// Where a piece of a chapter goes on its page: scaled, but never larger than the area, and at its top or in its middle.
+struct Placed: Codable, Equatable { var file: String, area: [Double], scale: Double?, middle: Bool }
+
+/// Lays a book out in the format that tears the least of it, and leaves in `folder` what the core binds to one PDF:
+/// a piece for every page, `plan.json` with their places, and `frame.pdf` with the page numbers and bookmarks.
+/// Drawing the pieces into one PDF here would compress every picture and font a second time.
 @discardableResult
-@MainActor func writePDF(_ book: Book, to url: URL, weighed: ([Fit]) -> Void = { _ in }, progress: (String) -> Void) async throws -> Fit {
-    let press = BookPress(book), chapters = book.chapters.filter(\.loaded)
-    var letters: [Double: Int] = [:]
+@MainActor func layPages(_ book: Book, in folder: URL, weighed: ([Fit]) -> Void = { _ in }, progress: @escaping @MainActor (String) -> Void) async throws -> Fit {
+    let chapters = book.chapters.filter(\.loaded)
+    // Every press is a process of its own.
+    let presses = (0..<min(4, max(1, ProcessInfo.processInfo.activeProcessorCount / 2), max(1, chapters.count))).map { _ in BookPress(book) }
+    var letters: [Double: Int] = [:], done = 0
     progress("PDF 글자 크기 재는 중")
-    for c in chapters { try await press.load(c.path); letters.merge(try await press.letters(), uniquingKeysWith: +) }
+    try await share(chapters.count, among: presses) { press, n in
+        try await press.load(chapters[n].path)
+        letters.merge(try await press.letters(), uniquingKeysWith: +)
+    }
     // Of the web page's units, how many make the size of the body text.
     let em = letters.max { ($0.value, $0.key) < ($1.value, $1.key) }?.key ?? 16, unit = Format.body / em
     func area(_ f: Format) -> CGSize { CGSize(width: f.text.width / unit, height: f.text.height / unit) }
     func side(_ f: Format) -> Double { f.text.minX / unit }
 
-    var fits = Format.all.map { Fit(format: $0) }
-    for (n, c) in chapters.enumerated() {
-        progress("맞는 크기 찾는 중 \(n + 1)/\(chapters.count)")
-        try await press.load(c.path)
-        for i in fits.indices {
-            let a = area(fits[i].format), s = try await press.shape(a, side: side(fits[i].format))
-            fits[i].add(s, paginate(s, height: a.height))
+    var fits = Format.all.map { Fit(format: $0) }, first = Int.max
+    try await share(chapters.count, among: presses) { press, n in
+        try await press.load(chapters[n].path)
+        for i in Format.all.indices {
+            let f = Format.all[i], s = try await press.shape(area(f), side: side(f))
+            fits[i].add(s, paginate(s, height: area(f).height))
+            if !s.lines.isEmpty { first = min(first, n) }
         }
+        done += 1; progress("맞는 크기 찾는 중 \(done)/\(chapters.count)")
     }
     weighed(fits)
     guard let best = bestFit(fits), best.pages > 0 else { throw Zip.Failure(errorDescription: "PDF로 만들 본문이 없습니다") }
 
-    let f = best.format, a = area(f), gap = side(f)
-    var box = f.paper
-    let info = [kCGPDFContextTitle: book.title, kCGPDFContextAuthor: book.creator, kCGPDFContextCreator: "서가"] as CFDictionary
-    guard let out = CGContext(url as CFURL, mediaBox: &box, info) else { throw Zip.Failure(errorDescription: "PDF 파일을 쓰지 못했습니다") }
-    var count = 0, starts: [String: Int] = [:]
-    for (n, c) in chapters.enumerated() {
-        progress("PDF 만드는 중 \(n + 1)/\(chapters.count)")
-        try await press.load(c.path)
-        let s = try await press.shape(a, side: gap), pages = paginate(s, height: a.height).pages
-        if !pages.isEmpty { starts[c.path] = count + 1 }
-        for p in pages {
-            let cover = count == 0 ? s.picture.flatMap { p.bottom <= $0.maxY + 2 ? $0 : nil } : nil       // the cover fills its page
-            let r = cover ?? CGRect(x: 0, y: p.top, width: a.width + 2 * gap, height: max(1, p.height))
-            guard let page = try await press.slice(r) else { throw Zip.Failure(errorDescription: "쪽을 그리지 못했습니다") }
-            let from = page.getBoxRect(.mediaBox)
-            count += 1
-            out.beginPDFPage(nil)
-            if cover != nil {
-                let k = min(box.width / from.width, box.height / from.height)
-                out.translateBy(x: (box.width - from.width * k) / 2, y: (box.height - from.height * k) / 2); out.scaleBy(x: k, y: k)
-            } else {
-                number(count, in: f, on: out)
-                let k = unit * min(1, a.height / p.height)                  // a line taller than the page is made to fit
-                out.translateBy(x: (box.width - from.width * k) / 2, y: f.text.maxY - from.height * k); out.scaleBy(x: k, y: k)
-            }
-            out.translateBy(x: -from.minX, y: -from.minY)
-            out.clip(to: from)                                              // backgrounds reach beyond the part asked for
-            out.drawPDFPage(page)
-            out.endPDFPage()
+    let f = best.format, a = area(f), gap = side(f), text = f.text, paper = f.paper
+    var placed = [[Placed]](repeating: [], count: chapters.count)
+    done = 0
+    try await share(chapters.count, among: presses) { press, n in
+        try await press.load(chapters[n].path)
+        let s = try await press.shape(a, side: gap)
+        for (k, p) in paginate(s, height: a.height).pages.enumerated() {
+            let cover = n == first && k == 0 ? s.picture.flatMap { p.bottom <= $0.maxY + 2 ? $0 : nil } : nil       // the cover fills its page
+            let data = try await press.slice(cover ?? CGRect(x: 0, y: p.top, width: a.width + 2 * gap, height: max(1, p.height))), name = "\(n)-\(k).pdf"
+            try data.write(to: folder.appending(path: name))
+            placed[n].append(cover != nil ? Placed(file: name, area: [0, 0, paper.width, paper.height], scale: nil, middle: true)
+                                          : Placed(file: name, area: [0, text.minY, paper.width, text.maxY], scale: unit, middle: false))
         }
+        done += 1; progress("PDF 만드는 중 \(done)/\(chapters.count)")
+    }
+
+    let plan = placed.flatMap { $0 }
+    var box = paper, starts: [String: Int] = [:], count = 0
+    for (c, p) in zip(chapters, placed) where !p.isEmpty { starts[c.path] = count + 1; count += p.count }
+    let info = [kCGPDFContextTitle: book.title, kCGPDFContextAuthor: book.creator, kCGPDFContextCreator: "서가"] as CFDictionary
+    guard let out = CGContext(folder.appending(path: "frame.pdf") as CFURL, mediaBox: &box, info) else { throw Zip.Failure(errorDescription: "PDF 파일을 쓰지 못했습니다") }
+    for (n, p) in plan.enumerated() {
+        out.beginPDFPage(nil)
+        if !p.middle { number(n + 1, in: f, on: out) }
+        out.endPDFPage()
     }
     CGPDFContextSetOutline(out, outline(book, starts) as CFDictionary)
     out.closePDF()
+    try JSONEncoder().encode(plan).write(to: folder.appending(path: "plan.json"))
     return best
 }
 
