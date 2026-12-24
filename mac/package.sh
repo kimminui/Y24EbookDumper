@@ -8,7 +8,7 @@ NAME="Seoga-$VERSION" WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 git -C .. archive --prefix="$NAME/" HEAD | tar -x -C "$WORK"
 NO_REGISTER=1 "$WORK/$NAME/mac/build.sh" >/dev/null      # 곧 지울 앱이 맥의 앱 목록에 남지 않게
-APP="$WORK/$NAME/mac/서가.app"
+APP="$WORK/$NAME/mac/Seoga.app"
 plutil -remove Y24Project "$APP/Contents/Info.plist"      # install.sh가 받은 폴더의 위치를 적습니다
 strip -Sx "$APP/Contents/MacOS/Y24App" 2>/dev/null
 codesign --force --sign - "$APP"

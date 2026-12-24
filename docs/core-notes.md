@@ -22,7 +22,7 @@ mac/
   bridge.py              앱과 감지 코어를 잇는 JSON 줄 통신
   book_info.js           뷰어의 책 정보에서 제목·저자 읽기
   Sources/, Tests/       서가 앱(SwiftUI/AppKit)과 테스트
-  build.sh               서가.app 만들기와 앱 테스트
+  build.sh               서가 앱 만들기와 앱 테스트
 extractors/
   yes24.py               수신 메시지 처리와 PDF 저장
 hooks/

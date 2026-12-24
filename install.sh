@@ -2,7 +2,7 @@
 # 서가 설치: Python 환경을 만들고, 앱에 이 폴더의 위치를 적은 뒤 앱을 엽니다. 다시 실행해도 됩니다.
 set -euo pipefail
 cd "$(dirname "$0")"
-ROOT="$(pwd)" APP="mac/서가.app" VENV=".venv-1/bin/python"
+ROOT="$(pwd)" APP="mac/Seoga.app" VENV=".venv-1/bin/python"
 
 # 필요한 패키지가 나와 있는 버전만 고릅니다
 fits() { "$1" -c 'import sys; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; }

@@ -2,8 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.y24.seoga</string>
-<key>CFBundleName</key><string>서가</string>
-<key>CFBundleDisplayName</key><string>서가</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleName</key><string>Seoga</string>
+<key>CFBundleDisplayName</key><string>Seoga</string>
+<key>LSHasLocalizedDisplayName</key><true/>
 <key>CFBundleExecutable</key><string>Y24App</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleDocumentTypes</key><array><dict>

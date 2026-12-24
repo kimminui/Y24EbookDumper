@@ -1,5 +1,5 @@
 #!/bin/bash
-# 서가.app 만들기: ./build.sh   테스트: ./build.sh test
+# 서가 앱 만들기: ./build.sh   테스트: ./build.sh test
 set -euo pipefail
 cd "$(dirname "$0")"
 TOOLS=/Library/Developer/CommandLineTools
@@ -10,7 +10,7 @@ if [ "${1:-}" = test ]; then
   exec swift test -Xswiftc -plugin-path -Xswiftc "$TOOLS/usr/lib/swift/host/plugins/testing"
 fi
 swift build -c release -Xlinker -platform_version -Xlinker macos -Xlinker 15.0 -Xlinker 26.5
-APP="서가.app"
+APP="Seoga.app"     # 한글 파일 이름은 맥의 앱 목록에 두 번 나타날 수 있어, 보이는 이름만 ko.lproj에서 서가로 정합니다
 mkdir -p "$APP/Contents/MacOS"
 cp -L .build/release/Y24App "$APP/Contents/MacOS/Y24App"
 if [ ! -f AppIcon.icns ]; then
@@ -20,6 +20,7 @@ if [ ! -f AppIcon.icns ]; then
 fi
 mkdir -p "$APP/Contents/Resources"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp -R ko.lproj "$APP/Contents/Resources/"
 cp Info.plist "$APP/Contents/Info.plist"
 plutil -replace Y24Project -string "$(cd .. && pwd)" "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
