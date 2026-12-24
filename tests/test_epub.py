@@ -31,7 +31,48 @@ def store(capture, number, data):
     return capture.receive({"event": "decryption_end", "operation_id": operation, "context": "ctx", "success": True, "reason": "final_success", "chunks": 1})
 
 
+def font(name):
+    """The smallest file that passes for a font: a name table, and a word that makes the checksum right."""
+    text = name.encode("utf-16-be")
+    table = struct.pack(">HHH6H", 0, 1, 18, 3, 1, 0x409, 6, len(text), 0) + text
+    table += b"\0" * (-len(table) % 4)
+    start = 12 + 2 * 16
+    head = b"OTTO" + struct.pack(">HHHH", 2, 0, 0, 0) + struct.pack(">4sIII", b"adj ", 0, start + len(table), 4) + struct.pack(">4sIII", b"name", 0, start, len(table))
+    total = sum(row[0] for row in struct.iter_unpack(">I", head + table))
+    return head + table + struct.pack(">I", (0xB1B0AFBA - total) & 0xffffffff)
+
+
 class EpubTests(unittest.TestCase):
+    def test_fonts_the_viewer_no_longer_sends_are_taken_from_its_plain_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "viewer-books/book/OEBPS"
+            (source / "Fonts").mkdir(parents=True)
+            plain, arrived = font("Plain"), font("Arrived")
+            fonts = {"plain": plain, "arrived": arrived, "locked": struct.pack("<II", 90, 96) + b"\x5a" * 120}
+            for name, data in fonts.items():
+                (source / "Fonts" / f"{name}.otf").write_bytes(data)
+            (root / "viewer-books/outside.otf").write_bytes(font("Outside"))
+            links = [f"Fonts/{name}.otf" for name in fonts] + ["../../outside.otf"]
+            items = "".join(f'<item id="f{i}" href="{link}" media-type="application/vnd.ms-opentype"/>' for i, link in enumerate(links))
+            (source / "content.opf").write_text(f'<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Test book</dc:title></metadata><manifest>{items}<item id="t" href="Text/chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="t"/></spine></package>')
+            css = "".join(f'@font-face {{ font-family: "{name}"; src: url("../Fonts/{name}.otf"); }}' for name in fonts).encode()
+            capture = DiagnosticCapture(root / "captures")
+            for index, data in enumerate([ncx(), css, arrived, xhtml("<h1>Chapter one</h1>")]):
+                store(capture, index, data)
+            report = build_epub(capture.directory, root / "output", book_root=root / "viewer-books")
+            self.assertEqual(report["fonts"], 2)
+            self.assertEqual([m["reference"] for m in report["missing_references"] if "Fonts" in m["reference"]], ["../Fonts/locked.otf"])
+            with ZipFile(report["output"]) as archive:
+                packed = sorted(archive.read(n) for n in archive.namelist() if "/Fonts/" in n)
+                style = archive.read(next(n for n in archive.namelist() if n.endswith(".css"))).decode()
+            self.assertEqual(packed, sorted([plain, arrived]))
+            self.assertIn('"plain"', style)
+            self.assertNotIn('"locked"', style)
+            # A book that has since been removed from the viewer is built without them.
+            (source / "Fonts/plain.otf").unlink()
+            self.assertEqual(build_epub(capture.directory, root / "output", book_root=root / "viewer-books")["fonts"], 1)
+
     def test_source_opf_matches_out_of_order_images_and_sets_cover_and_spine(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

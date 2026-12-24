@@ -32,6 +32,7 @@ _MEDIA = {".xhtml": "application/xhtml+xml", ".html": "application/xhtml+xml",
           ".ncx": "application/x-dtbncx+xml", ".opf": "application/oebps-package+xml",
           ".css": "text/css", ".ttf": "font/ttf", ".otf": "font/otf"}
 _MAPPING_LABELS = {"source_clear_sha256": "원본과 SHA-256 일치 확인",
+                   "source_clear_file": "뷰어 폴더의 읽을 수 있는 파일",
                    "source_type_size_unique": "형식과 크기의 유일한 조합으로 추정 연결",
                    "same_name_picture": "같은 이름의 이미지로 추정 연결",
                    "source_type_size_last": "형식과 크기가 같은 것 중 마지막 하나로 추정 연결",

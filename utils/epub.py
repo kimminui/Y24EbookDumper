@@ -126,6 +126,40 @@ def _toc_items(node, link):
     return items
 
 
+def _add_font(fonts, item):
+    found = _font(item["data"])
+    if not found:
+        return False
+    item["data"], item["names"], item["offset"] = found
+    kind = "otf" if found[0].startswith(b"OTTO") else "ttf"
+    item.update(type="font/" + kind, path=f"Fonts/capture-{len(fonts) + 1:04d}.{kind}")
+    fonts.append(item)
+    return True
+
+
+def _source_fonts(structure, fonts):
+    """The viewer passes a book's fonts on only while downloading it, and keeps them as plain, readable files.
+    Take those that did not arrive from there; every other file of the book is left alone."""
+    book_dir = Path(structure["opf_path"]).parent.parent.resolve()
+    captured = {sha256(font["data"]).hexdigest() for font in fonts}
+    for entry in structure["items"]:
+        digest = entry.get("clear_sha256")
+        if not digest or digest in captured or Path(entry["href"]).suffix.lower() not in (".otf", ".ttf"):
+            continue
+        source = (Path(structure["opf_path"]).parent / entry["href"]).resolve()
+        try:
+            if not source.is_relative_to(book_dir):
+                continue
+            data = source.read_bytes()
+        except OSError:     # the book was removed from the viewer
+            continue
+        if sha256(data).hexdigest() == digest:
+            item = {"source": "viewer:" + entry["href"], "data": data, "hash": digest}
+            if _add_font(fonts, item):
+                captured.add(digest)
+                yield entry["href"], item
+
+
 def build_epub(capture_dir, output_dir, records=None, book_root=None):
     """Export captured content; report missing links and every inferred mapping."""
     directory = Path(capture_dir).resolve()
@@ -180,12 +214,7 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
             except UnicodeError:
                 skipped.append({"source": record["file"], "reason": "Invalid CSS encoding"})
         else:
-            found = _font(data)
-            if found:
-                item["data"], item["names"], item["offset"] = found
-                item.update(type="font/otf" if found[0].startswith(b"OTTO") else "font/ttf",
-                            path=f"Fonts/capture-{len(fonts) + 1:04d}." + ("otf" if found[0].startswith(b"OTTO") else "ttf"))
-                fonts.append(item)
+            _add_font(fonts, item)
     if len(navigation) > 1:
         raise NotReady("서로 다른 목차가 수집됐습니다. 책마다 새 실행으로 수집해 주세요.")
     if not documents:
@@ -233,6 +262,8 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
             exact = [item for item in available if item["hash"] == source_item.get("clear_sha256")]
             if len(exact) == 1:
                 bind(source_item["href"], exact[0], "source_clear_sha256")
+        for href, item in _source_fonts(structure, fonts):
+            bind(href, item, "source_clear_file")
         for key, source_items in expected.items():
             matches = captured.get(key, [])
             if len(source_items) == len(matches) == 1 and not source_items[0].get("clear_sha256"):
