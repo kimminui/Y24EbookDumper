@@ -97,6 +97,28 @@ def read_records(directory):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _toc_items(node, link):
+    """The original table of contents below ``node`` as nested <li>, without entries that lead nowhere."""
+    items = []
+    for point in node.xpath('*[local-name()="navPoint"]'):
+        label = " ".join(point.xpath('string(*[local-name()="navLabel"])').split())
+        href, fallback = link(point.xpath('string(*[local-name()="content"]/@src)'))
+        children = _toc_items(point, link)
+        label = label or fallback
+        if not label or not (href or children):
+            items += children
+            continue
+        item = ET.Element("{" + XHTML + "}li")
+        if href:
+            ET.SubElement(item, "{" + XHTML + "}a", href=href).text = label
+        else:  # A heading whose own page was not captured still holds its chapters together.
+            ET.SubElement(item, "{" + XHTML + "}span").text = label
+        if children:
+            ET.SubElement(item, "{" + XHTML + "}ol").extend(children)
+        items.append(item)
+    return items
+
+
 def build_epub(capture_dir, output_dir, records=None, book_root=None):
     """Export captured content; report missing links and every inferred mapping."""
     directory = Path(capture_dir).resolve()
@@ -363,7 +385,21 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
     toc = ET.SubElement(body, "{" + XHTML + "}nav", attrib={"{" + EPUB + "}type": "toc"})
     ET.SubElement(toc, "{" + XHTML + "}h1").text = "목차"
     ol = ET.SubElement(toc, "{" + XHTML + "}ol")
-    for doc in documents:
+    by_path = {doc["path"]: doc for doc in documents}
+
+    def link(reference):
+        url = urlsplit(reference)
+        doc = by_path.get(aliases.get(unquote(url.path)))
+        if not doc:
+            return None, ""
+        return doc["path"] + ("#" + url.fragment if unquote(url.fragment) in doc["ids"] else ""), doc["label"]
+
+    for nav_map in navigation[0]["root"].xpath('//*[local-name()="navMap"]') if navigation else []:
+        ol.extend(_toc_items(nav_map, link))
+    # Pages the original leaves out of its contents stay out. But when some entries found no page,
+    # an unidentified page may be one of them, so it must remain within reach.
+    loose = [doc for doc in documents if doc["path"] not in original_paths] if missing_nav else []
+    for doc in loose if len(ol) else documents:
         li = ET.SubElement(ol, "{" + XHTML + "}li")
         ET.SubElement(li, "{" + XHTML + "}a", href=doc["path"]).text = doc["label"]
     if cover_page:

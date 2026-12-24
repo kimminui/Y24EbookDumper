@@ -60,6 +60,7 @@ public struct Book: Identifiable, Sendable, Equatable {
     /// Some books give every chapter the same title, which is then no help in telling them apart.
     public var chaptersShareTitles: Bool {
         let c = items.filter { $0.group == "document" }
+        if c.contains(where: { ($0.depth ?? 0) > 0 }) { return false }              // a grid of numbers would hide the parts and chapters
         return c.count > 5 && Set(c.map { $0.label ?? "" }).count * 2 < c.count
     }
 
@@ -147,17 +148,20 @@ func epubContents(_ zip: Zip) throws -> EpubContents {
         if let p = byID[value(ref, "idref")], order[p] == nil { order[p] = n + 1 }
     }
 
-    var labels: [String: String] = [:]
-    func name(_ text: String?, _ href: String, in file: String) {
+    var labels: [String: String] = [:], depths: [String: Int] = [:]
+    func name(_ text: String?, _ href: String, _ entry: XMLElement, within level: String, in file: String) {
         let t = (text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        if !t.isEmpty, let p = resolve(href, from: file), labels[p] == nil { labels[p] = t }
+        if !t.isEmpty, let p = resolve(href, from: file), labels[p] == nil { labels[p] = t; depths[p] = nodes(entry, "ancestor::*[local-name()='\(level)']").count }
     }
     if let nav = properties.first(where: { $0.value.split(separator: " ").contains("nav") })?.key, let d = try? xml(nav) {
-        for a in nodes(d, "//*[local-name()='nav']//*[local-name()='a'][@href]") { name(a.stringValue, value(a, "href"), in: nav) }
+        for a in nodes(d, "//*[local-name()='nav']//*[local-name()='a'][@href]") {
+            guard let li = nodes(a, "ancestor::*[local-name()='li'][1]").first else { continue }
+            name(a.stringValue, value(a, "href"), li, within: "li", in: nav)
+        }
     }
     if labels.isEmpty, let ncx = media.first(where: { $0.value == "application/x-dtbncx+xml" })?.key, let d = try? xml(ncx) {
         for p in nodes(d, "//*[local-name()='navPoint']") {
-            name(nodes(p, "*[local-name()='navLabel']/*[local-name()='text']").first?.stringValue, nodes(p, "*[local-name()='content']").first.map { value($0, "src") } ?? "", in: ncx)
+            name(nodes(p, "*[local-name()='navLabel']/*[local-name()='text']").first?.stringValue, nodes(p, "*[local-name()='content']").first.map { value($0, "src") } ?? "", p, within: "navPoint", in: ncx)
         }
     }
 
@@ -166,7 +170,7 @@ func epubContents(_ zip: Zip) throws -> EpubContents {
         let group = path == "mimetype" || path.hasPrefix("META-INF/") || path == opf ? "package"
             : (properties[path] ?? "").split(separator: " ").contains("nav") ? "navigation" : mediaGroup(type)
         return BookItem(path: path, status: entry == nil ? "missing" : "loaded", group: group, expected: true, order: order[path],
-                        size: entry?.size, label: labels[path], media_type: type, captured_path: nil)
+                        size: entry?.size, label: labels[path], media_type: type, captured_path: nil, depth: depths[path])
     }
     return out
 }

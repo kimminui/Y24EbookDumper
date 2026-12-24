@@ -47,6 +47,27 @@ private let files = [
     #expect(try b.source.data("OEBPS/Text/a b.xhtml") == Data(long.utf8))
 }
 
+@MainActor @Test func chaptersKeepTheirPlaceInTheContents() throws {
+    func link(_ n: Int, _ t: String, _ inside: String = "") -> String { "<li><a href=\"\(n).xhtml\">\(t)</a>\(inside.isEmpty ? "" : "<ol>\(inside)</ol>")</li>" }
+    let count = 8, toc = link(2, "1부", link(3, "1장", link(4, "1.1") + link(6, "1.2"))) + "<li><span>2부</span><ol>\(link(7, "2장"))</ol></li>" + link(8, "부록")
+    let points = "<navPoint><navLabel><text>1부</text></navLabel><content src=\"2.xhtml\"/><navPoint><navLabel><text>1장</text></navLabel><content src=\"3.xhtml\"/></navPoint></navPoint>"
+    func book(_ contents: [String: String], _ item: String) throws -> Book {
+        var f = ["mimetype": "application/epub+zip", "META-INF/container.xml": container, "OEBPS/content.opf": """
+            <package xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest>\(item)\((1...count).map { "<item id=\"i\($0)\" href=\"\($0).xhtml\" media-type=\"application/xhtml+xml\"/>" }.joined())</manifest>
+            <spine>\((1...count).map { "<itemref idref=\"i\($0)\"/>" }.joined())</spine></package>
+            """]
+        for n in 1...count { f["OEBPS/\(n).xhtml"] = "글" }
+        return readBook(SavedFile(url: try epub(f.merging(contents) { $1 }, in: try folder()), date: .now, size: 1))
+    }
+    let b = try book(["OEBPS/nav.xhtml": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><nav><ol>\(toc)</ol></nav></body></html>"], #"<item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#)
+    #expect(b.chapters.map(\.depth) == [nil, 0, 1, 2, nil, 2, 1, 0] && !b.chaptersShareTitles)
+    let s = Shelf(model: AppModel(output: URL(filePath: "/nowhere"), captures: URL(filePath: "/nowhere")))
+    #expect(s.groups(b).first?.rows.map(\.depth) == [0, 0, 1, 2, 2, 2, 1, 0])            // an unlisted page goes with the one before it
+    s.query = "1.2"; #expect(s.groups(b).first?.rows.map(\.depth) == [2])
+    let old = try book(["OEBPS/toc.ncx": "<ncx><navMap>\(points)</navMap></ncx>"], #"<item id="n" href="toc.ncx" media-type="application/x-dtbncx+xml"/>"#)
+    #expect(old.chapters.prefix(3).map(\.depth) == [nil, 0, 1])
+}
+
 @Test func aDamagedFileIsAProblemNotACrash() throws {
     let dir = try folder(), whole = try Data(contentsOf: try epub(files, in: dir))
     let url = dir.appending(path: "나.epub")

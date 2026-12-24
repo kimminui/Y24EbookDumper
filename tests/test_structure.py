@@ -339,8 +339,9 @@ class StructureTests(unittest.TestCase):
         Image.new("RGB", (4, 3), "red").save(first, format="PNG")
         Image.new("RGB", (120, 180), "blue").save(cover, format="PNG")
         ncx = (b'<?xml version="1.0"?><ncx><docTitle><text>Test book</text></docTitle><navMap>'
+               b'<navPoint><navLabel><text>Part</text></navLabel><content src="Text/part.xhtml"/>'
                b'<navPoint><navLabel><text>Next chapter</text></navLabel>'
-               b'<content src="Text/one.xhtml"/></navPoint>'
+               b'<content src="Text/one.xhtml"/></navPoint></navPoint>'
                b'<navPoint><navLabel><text>Later anchor</text></navLabel>'
                b'<content src="Text/one.xhtml#later"/></navPoint></navMap></ncx>')
         self.source_book({"Text/one.xhtml": encrypted_resource(document()),
@@ -361,6 +362,7 @@ class StructureTests(unittest.TestCase):
         self.assertEqual(pending["cover"]["status"], "pending")
         self.assertIsNone(pending["cover"]["preview"])
         self.assertEqual(self.lookup(pending, "OEBPS/Text/one.xhtml")["label"], "Next chapter")
+        self.assertEqual(self.lookup(pending, "OEBPS/Text/one.xhtml")["depth"], 1)
         self.assertTrue(all(item["expected"] for item in pending["items"]))
         records += [self.store(3, cover.getvalue()), self.store(4, b"unidentified resource"),
                     self.store(5, document())]

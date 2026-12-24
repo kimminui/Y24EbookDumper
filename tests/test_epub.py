@@ -107,6 +107,32 @@ class EpubTests(unittest.TestCase):
                 image_path = body.xpath('//*[local-name()="img"]/@src')[0]
                 self.assertEqual(archive.read("OEBPS/" + str(Path("Text") / image_path).replace("Text/../", "")), picture.getvalue())
 
+    def test_the_original_contents_keep_their_levels(self):
+        def point(label, src, inside=""):
+            return f'<navPoint><navLabel><text>{label}</text></navLabel><content src="Text/{src}"/>{inside}</navPoint>'
+        contents = ('<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><docTitle><text>Test book</text></docTitle><navMap>'
+                    + point("Part one", "p1.xhtml", point("Chapter one", "c1.xhtml", point("Section", "c1.xhtml#s") + point("Lost section", "x.xhtml")))
+                    + point("Part two", "p2.xhtml", point("Chapter two", "c2.xhtml")) + '</navMap></ncx>').encode()
+        pages = [xhtml("<h1>Part one</h1>"), xhtml('<h1>Chapter one</h1><p id="s">text</p>'), xhtml("<h1>Chapter two</h1>"), xhtml("<p>stray</p>")]
+
+        def tree(ol):
+            return [("".join(li[0].itertext()), li[0].get("href"), tree(li[1]) if len(li) > 1 else []) for li in ol]
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DiagnosticCapture(directory)
+            for index, data in enumerate([contents] + pages):
+                store(capture, index, data)
+            report = build_epub(capture.directory, Path(directory) / "output")
+            with ZipFile(report["output"]) as archive:
+                nav = ET.fromstring(archive.read("OEBPS/nav.xhtml"))
+                spine = ET.fromstring(archive.read("OEBPS/content.opf")).xpath('//*[local-name()="itemref"]')
+            found = tree(nav.xpath('//*[local-name()="nav"][1]/*[local-name()="ol"]')[0])
+            page = "Text/capture-000{}.xhtml".format
+            self.assertEqual(found[:2], [
+                ("Part one", page(1), [("Chapter one", page(2), [("Section", page(2) + "#s", [])])]),
+                ("Part two", None, [("Chapter two", page(3), [])])])     # its own page is missing, its chapter is not
+            self.assertEqual([entry[1] for entry in found[2:]], [page(4)])  # may be one of the missing ones
+            self.assertEqual(len(spine), 4)
+
     def test_partial_snapshot_reports_missing_resources_without_fabricating_text(self):
         with tempfile.TemporaryDirectory() as directory:
             capture = DiagnosticCapture(directory)

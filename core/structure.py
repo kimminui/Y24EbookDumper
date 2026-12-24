@@ -266,7 +266,9 @@ class StructureAnalyzer:
                     continue
                 if label and destination in entries:
                     item = entries[destination]
-                    item.setdefault("navigation_label", label)
+                    if "navigation_label" not in item:
+                        item["navigation_label"] = label
+                        item["depth"] = len(node.xpath('ancestor::*[local-name()="navPoint"]'))
                     item["label"] = item["navigation_label"]
 
     def _content(self, path, record=None):

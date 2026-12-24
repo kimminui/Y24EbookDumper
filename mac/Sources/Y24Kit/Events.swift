@@ -9,6 +9,8 @@ public struct BookItem: Decodable, Sendable, Equatable {
     public var size: Int?, label: String?, media_type: String?
     /// The gathered file holding this piece, relative to the capture folder.
     public var captured_path: String?
+    /// How deep the table of contents places it, 0 at the top; nil when it is not listed there.
+    public var depth: Int?
     public var loaded: Bool { status == "loaded" }
 }
 

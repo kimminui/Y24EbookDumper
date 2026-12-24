@@ -137,7 +137,7 @@ import PDFKit
 
     // MARK: pieces
 
-    struct Row: Identifiable { let item: BookItem, number: Int, name: String; var id: String { item.path } }
+    struct Row: Identifiable { let item: BookItem, number: Int, name: String, depth: Int; var id: String { item.path } }
     struct Group: Identifiable { let id: String, name: String, rows: [Row], loaded: Int, total: Int, isOpen: Bool }
 
     func groups(_ b: Book) -> [Group] {
@@ -146,7 +146,8 @@ import PDFKit
             let all = b.sorted(key)
             guard !all.isEmpty else { return nil }
             let label = groupNames[key] ?? key, same = b.chaptersShareTitles
-            var rows = all.enumerated().map { n, i in Row(item: i, number: i.order ?? n + 1, name: rowName(b, i, n, same)) }
+            var depth = 0                                    // a page the contents do not list goes with the one before it
+            var rows = all.enumerated().map { n, i in depth = i.depth ?? depth; return Row(item: i, number: i.order ?? n + 1, name: rowName(b, i, n, same), depth: depth) }
             if !q.isEmpty { rows = rows.filter { r in [r.name, "\(label) \(r.number)", r.item.path, r.item.media_type ?? "", stateName(r.item)].contains { $0.localizedCaseInsensitiveContains(q) } } }
             if lackingOnly { rows = rows.filter { !$0.item.loaded } }
             guard !rows.isEmpty else { return nil }
