@@ -12,7 +12,7 @@ import Y24Kit
         output: defaults.string(forKey: "output").map { URL(filePath: $0) } ?? project.appending(path: "decrypted"),
         captures: defaults.string(forKey: "captures").map { URL(filePath: $0) } ?? project.appending(path: "captures"),
         pdf: defaults.object(forKey: "pdf") as? Bool ?? true, epub: defaults.object(forKey: "epub") as? Bool ?? true)
-    private lazy var shelf = Shelf(model: model)
+    private lazy var shelf = Shelf(model: model, sort: defaults.string(forKey: "sort").flatMap(Shelf.Sort.init) ?? .date, isReversed: defaults.bool(forKey: "sortReversed"))
     private lazy var notifier = Notifier(act: { [weak self] in self?.act($0) }, report: { [weak self] on in
         guard let model = self?.model, model.noticesOff == on else { return }
         model.noticesOff = !on
@@ -34,6 +34,7 @@ import Y24Kit
         model.remember = { [defaults] in defaults.set($0, forKey: "pdf"); defaults.set($1, forKey: "epub") }
 
         model.rememberFolders = { [defaults] in defaults.set($0.path, forKey: "output"); defaults.set($1.path, forKey: "captures") }
+        shelf.rememberSort = { [defaults] in defaults.set($0.rawValue, forKey: "sort"); defaults.set($1, forKey: "sortReversed") }
         model.runTool = { [weak self] in self?.runTool($0, $1) }
 
         if let path = defaults.string(forKey: "logfile") {

@@ -294,6 +294,27 @@ private let nameless = "0191ca2c-15fe-4890-b53f-fdd97be59a29.pdf"
     #expect(openable([dir, dir.appending(path: "책.EPUB"), m.files[0].url]).count == 2)                         // folders and EPUBs, not PDFs
 }
 
+@MainActor @Test func theShelfIsSortedAsChosen() async throws {
+    let dir = try folder()
+    for (n, (title, author)) in [("나무 10권", "김가람"), ("가을", ""), ("나무 2권", "김가람"), ("다람쥐", "가나다")].enumerated() {
+        let u = dir.appending(path: title + ".pdf"); try pdf(u); BookTag.write(BookName(title: title, author: author), to: u.path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1e9 - Double(n))], ofItemAtPath: u.path)
+    }
+    let m = AppModel(output: dir, captures: dir), s = Shelf(model: m); m.reload()
+    for _ in 0..<200 where m.details.count < 4 { try await Task.sleep(for: .milliseconds(10)) }
+    var kept: [String] = []; s.rememberSort = { kept.append("\($0.rawValue) \($1)") }
+    func order() -> [String] { s.visible.map(\.title) }
+    #expect(order() == ["나무 10권", "가을", "나무 2권", "다람쥐"])
+    s.arrange(reversed: true); #expect(order() == ["다람쥐", "나무 2권", "가을", "나무 10권"])
+    s.arrange(by: .title); #expect(!s.isReversed && order() == ["가을", "나무 2권", "나무 10권", "다람쥐"])       // 2 before 10
+    s.arrange(reversed: true); #expect(order() == ["다람쥐", "나무 10권", "나무 2권", "가을"])
+    s.arrange(by: .author); #expect(order() == ["다람쥐", "나무 2권", "나무 10권", "가을"] && s.line(for: s.visible[0]) == "가나다")
+    s.arrange(reversed: true); #expect(order() == ["나무 2권", "나무 10권", "다람쥐", "가을"])                    // no author: still last
+    #expect(kept == ["date true", "title false", "title true", "author false", "author true"])
+    s.click(s.visible[0]); s.click(s.visible[2], through: true); #expect(Set(s.chosen.map(\.title)) == ["나무 2권", "나무 10권", "다람쥐"])
+    m.connect(); m.apply(.state("running", message: "")); m.apply(snapshot(1, of: 3)); #expect(s.visible.map(\.id).first == "live")
+}
+
 @MainActor @Test func aPDFShowsItsOwnContents() throws {
     let dir = try folder(), u = dir.appending(path: "내 책.pdf"), d = PDFDocument()
     for n in 0..<6 { let i = NSImage(size: NSSize(width: 40, height: 60)); i.lockFocus(); NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 40, height: 60).fill(); i.unlockFocus(); d.insert(try #require(PDFPage(image: i)), at: n) }

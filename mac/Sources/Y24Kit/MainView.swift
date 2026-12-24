@@ -141,6 +141,15 @@ struct TopBar: View {
             Spacer(minLength: 12)
             if let w = model.working { ProgressView().controlSize(.small); Text(w).foregroundStyle(Ink.sub).padding(.horizontal, 6).lineLimit(1) }
             Menu {
+                Picker("정렬 기준", selection: Binding(get: { shelf.sort }, set: { shelf.arrange(by: $0) })) {
+                    Text("저장한 날").tag(Shelf.Sort.date); Text("제목").tag(Shelf.Sort.title); Text("저자").tag(Shelf.Sort.author)
+                }
+                Picker("순서", selection: Binding(get: { shelf.isReversed }, set: { shelf.arrange(reversed: $0) })) {
+                    Text(shelf.sort == .date ? "최근 것부터" : "가나다순").tag(false); Text(shelf.sort == .date ? "오래된 것부터" : "가나다 역순").tag(true)
+                }
+            } label: { arrow("정렬") }
+                .pickerStyle(.inline).menuStyle(.button).menuIndicator(.hidden).buttonStyle(Quiet()).fixedSize().disabled(shelf.shownFilter == .live)
+            Menu {
                 Button("EPUB 파일 열기…", action: act.openEpub)
                 Button("수집 폴더 열기…", action: act.openCapture).disabled(model.working != nil)
             } label: { arrow("기존 데이터 열기") }

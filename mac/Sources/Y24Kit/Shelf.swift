@@ -5,7 +5,12 @@ import PDFKit
 /// What the window shows: which shelf, which book, which page.
 @MainActor @Observable public final class Shelf {
     public enum Filter: Equatable { case all, epub, pdf, live }
+    public enum Sort: String, CaseIterable { case date, title, author }
     let model: AppModel
+    /// The order of the shelf. Not reversed, it runs from the newest book, or from the first letter.
+    public private(set) var sort: Sort
+    public private(set) var isReversed: Bool
+    @ObservationIgnored public var rememberSort: (Sort, Bool) -> Void = { _, _ in }
     public private(set) var filter = Filter.all
     public private(set) var selected: String?
     public private(set) var showsPane = false
@@ -35,24 +40,45 @@ import PDFKit
     @ObservationIgnored var columns = 1
     @ObservationIgnored private var pdf: (id: String, date: Date, document: PDFDocument, outline: [Chapter])?
 
-    public init(model: AppModel) { self.model = model }
+    public init(model: AppModel, sort: Sort = .date, isReversed: Bool = false) { self.model = model; self.sort = sort; self.isReversed = isReversed }
 
     // MARK: books
 
     /// Every book on the shelf, each once: the one being gathered stands in for its own unfinished file.
+    /// The newest come first, and those opened from elsewhere before them.
     var books: [Book] {
         let shelf = model.opened.filter { o in !model.files.contains { $0.id == o.id } } + model.saved
         guard model.isGathering, let live = model.live else { return shelf }
         return [live] + shelf.filter { $0.id != model.liveOutput }
     }
+    /// The books of the chosen shelf in the chosen order.
     var visible: [Book] {
         switch filter {
-        case .all: books
-        case .epub: books.filter { $0.kind == .epub }
-        case .pdf: books.filter { $0.kind == .pdf }
+        case .all: sorted(books)
+        case .epub: sorted(books.filter { $0.kind == .epub })
+        case .pdf: sorted(books.filter { $0.kind == .pdf })
         case .live: books.filter(\.isLive)
         }
     }
+    /// The book being gathered leads in any order.
+    private func sorted(_ l: [Book]) -> [Book] {
+        if sort == .date, !isReversed { return l }
+        let rest = l.filter { !$0.isLive }
+        return l.filter(\.isLive) + (sort == .date ? rest.reversed() : rest.enumerated().sorted { precedes($0, $1) }.map(\.element))
+    }
+    private func precedes(_ a: (offset: Int, element: Book), _ b: (offset: Int, element: Book)) -> Bool {
+        let (x, y) = (a.element, b.element), first: ComparisonResult = isReversed ? .orderedDescending : .orderedAscending
+        if sort == .author {
+            if x.creator.isEmpty != y.creator.isEmpty { return y.creator.isEmpty }       // unknown authors last, either way
+            let r = x.creator.localizedStandardCompare(y.creator)
+            if r != .orderedSame { return r == first }
+        }
+        let r = x.title.localizedStandardCompare(y.title)
+        return r == .orderedSame ? a.offset < b.offset : r == (sort == .title ? first : .orderedAscending)
+    }
+    /// Another order starts from its own beginning.
+    func arrange(by s: Sort) { if s != sort { sort = s; isReversed = false; rememberSort(sort, isReversed) } }
+    func arrange(reversed r: Bool) { isReversed = r; rememberSort(sort, isReversed) }
     var current: Book? {
         let all = books
         if let b = all.first(where: { $0.id == selected }) { return b }
@@ -65,6 +91,7 @@ import PDFKit
     func line(for b: Book) -> String {
         if b.isLive { return b.totalKnown ? "\(b.items.count)개 중 \(b.loadedCount)개 모음" : "\(b.loadedCount)개 모음" }
         if b.url == nil { return "수집 폴더" }
+        if sort == .author { return b.creator.isEmpty ? "저자 모름" : b.creator }
         return day(b.date) + " 저장"        // the same for every book; the author is in the pane
     }
 
