@@ -83,6 +83,8 @@ import PDFKit
     }
     /// What a share would send.
     var chosen: [Book] { (marked.isEmpty ? [current].compactMap { $0 } : books.filter { marked.contains($0.id) }).filter { $0.url != nil } }
+    /// What a cover takes along when it is dragged or shared by itself: every chosen book if it is one of them.
+    func along(_ b: Book) -> [Book] { isChosen(b) ? chosen : b.url == nil ? [] : [b] }
     func isChosen(_ b: Book) -> Bool { marked.isEmpty ? current?.id == b.id : marked.contains(b.id) }
 
     /// A click on a cover: with ⌘ it adds or takes away one book, with ⇧ everything from the selected book to this one.

@@ -6,11 +6,11 @@ import SwiftUI
     public var open: (URL) -> Void, reveal: (URL) -> Void
     public var openEpub: () -> Void, openCapture: () -> Void
     public var changeOutput: () -> Void, changeCaptures: () -> Void
-    public var share: ([Book]) -> Void
+    public var share: ([Book]) -> Void, drop: ([URL]) -> Void
     public init(open: @escaping (URL) -> Void, reveal: @escaping (URL) -> Void, openEpub: @escaping () -> Void, openCapture: @escaping () -> Void,
-                changeOutput: @escaping () -> Void, changeCaptures: @escaping () -> Void, share: @escaping ([Book]) -> Void) {
+                changeOutput: @escaping () -> Void, changeCaptures: @escaping () -> Void, share: @escaping ([Book]) -> Void, drop: @escaping ([URL]) -> Void) {
         self.open = open; self.reveal = reveal; self.openEpub = openEpub; self.openCapture = openCapture
-        self.changeOutput = changeOutput; self.changeCaptures = changeCaptures; self.share = share
+        self.changeOutput = changeOutput; self.changeCaptures = changeCaptures; self.share = share; self.drop = drop
     }
 }
 
@@ -20,6 +20,8 @@ public struct MainView: View {
     @Bindable var model: AppModel
     @Bindable var shelf: Shelf
     let act: Actions
+    /// Files that can be opened are being held over the window.
+    @State private var isDropTarget = false
     public init(model: AppModel, shelf: Shelf, act: Actions) { self.model = model; self.shelf = shelf; self.act = act }
 
     public var body: some View {
@@ -43,6 +45,8 @@ public struct MainView: View {
             .overlay {
                 if shelf.isLarge, let b = shelf.current { Large(book: b, shelf: shelf, room: g.size) }
             }
+            .overlay { if isDropTarget { RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.text, lineWidth: 3).allowsHitTesting(false) } }
+            .overlay { DropArea(over: { isDropTarget = $0 }, drop: act.drop).accessibilityHidden(true) }
         }
         .font(.system(size: 13)).foregroundStyle(Ink.text).background(Ink.page)
         .ignoresSafeArea()
@@ -239,7 +243,8 @@ struct Shelves: View {
 
     func tile(_ b: Book) -> some View {
         let on = shelf.isChosen(b), new = model.arrived.contains(b.id)
-        return Button { let k = NSEvent.modifierFlags.union(NSApp.currentEvent?.modifierFlags ?? []); shelf.click(b, adding: k.contains(.command), through: k.contains(.shift)) } label: {
+        let click = { (k: NSEvent.ModifierFlags) in shelf.click(b, adding: k.contains(.command), through: k.contains(.shift)) }
+        return Button { click(NSEvent.modifierFlags.union(NSApp.currentEvent?.modifierFlags ?? [])) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 Ink.paper.aspectRatio(coverShape, contentMode: .fit)
                     .overlay {
@@ -254,12 +259,14 @@ struct Shelves: View {
                 Text(shelf.line(for: b)).font(.system(size: 12, weight: b.isLive ? .medium : .regular)).foregroundStyle(b.isLive ? Ink.text : Ink.sub).monospacedDigit().lineLimit(1).padding(.top, 1)
             }.contentShape(.rect)
         }
-        .buttonStyle(.plain).id(b.id).help(b.title)
+        .buttonStyle(.plain)
+        .overlay { DragArea(books: { shelf.along(b) }, click: click) { model.problem = "끌어 놓을 파일을 준비하지 못했습니다: \($0.localizedDescription)" }.accessibilityHidden(true) }
+        .id(b.id).help(b.title)
         .accessibilityLabel("\(new ? "새 책, " : "")\(b.title), \(b.kind.rawValue), \(shelf.line(for: b))").accessibilityAddTraits(on ? .isSelected : [])
         .contextMenu {
             if let u = b.url {
                 Button("열기") { act.open(u) }; Button("Finder에서 보기") { act.reveal(u) }
-                let all = shelf.isChosen(b) ? shelf.chosen : [b]
+                let all = shelf.along(b)
                 Button(all.count > 1 ? "\(all.count)권 공유…" : "공유…") { act.share(all) }
             }
             if !b.isLive, b.capture != nil { Button(b.url == nil ? "EPUB 만들기" : "EPUB 다시 만들기") { model.rebuild(b) { shelf.reveal($0) } }.disabled(model.working != nil) }

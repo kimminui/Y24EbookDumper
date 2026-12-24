@@ -132,7 +132,7 @@ import Y24Kit
                 openEpub: { [weak self] in self?.openEpub() }, openCapture: { [weak self] in self?.openCapture() },
                 changeOutput: { [weak self] in self?.choose("책을 저장할 폴더를 고르세요", from: self?.model.output) { self?.model.setFolders(output: $0) } },
                 changeCaptures: { [weak self] in self?.choose("수집한 데이터를 둘 폴더를 고르세요", from: self?.model.captures) { self?.model.setFolders(captures: $0) } },
-                share: { [weak self] in self?.share($0) })))
+                share: { [weak self] in self?.share($0) }, drop: { [weak self] in self?.application(NSApp, open: $0) })))
             w.contentMinSize = NSSize(width: 820, height: 560)
             w.setContentSize(NSSize(width: 1160, height: 760)); w.center(); w.setFrameAutosaveName("shelf")
             window = w
@@ -167,10 +167,10 @@ import Y24Kit
 
     // MARK: files
 
-    /// Files dropped on the Dock icon or opened with this app from Finder.
+    /// Files dropped on the window or the Dock icon, or opened with this app from Finder.
     func application(_ s: NSApplication, open urls: [URL]) {
         for u in urls {
-            if u.hasDirectoryPath { model.open(capture: u) { [weak self] in self?.shelf.reveal($0) } }
+            if isFolder(u) { model.open(capture: u) { [weak self] in self?.shelf.reveal($0) } }
             else if u.pathExtension.lowercased() == "epub" { shelf.reveal(model.open(epub: u)) }
         }
         showWindow()

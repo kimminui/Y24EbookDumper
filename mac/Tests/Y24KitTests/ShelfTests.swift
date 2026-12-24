@@ -278,6 +278,22 @@ private let nameless = "0191ca2c-15fe-4890-b53f-fdd97be59a29.pdf"
     #expect(try Data(contentsOf: sent[0]) == Data(contentsOf: read[0].url!) && FileManager.default.fileExists(atPath: read[0].url!.path))
 }
 
+@MainActor @Test func aDraggedCoverTakesTheChosenBooksAlong() throws {
+    let dir = try folder()
+    for (n, name) in ["a", "b", "c"].enumerated() {
+        let u = dir.appending(path: name + ".pdf"); try pdf(u)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1e9 - Double(n))], ofItemAtPath: u.path)
+    }
+    let m = AppModel(output: dir, captures: dir), s = Shelf(model: m); m.reload()
+    let b = s.visible
+    #expect(s.along(b[1]).map(\.title) == ["b"] && s.selected == nil)
+    s.click(b[0]); s.click(b[2], adding: true)
+    #expect(s.along(b[2]).map(\.title) == ["a", "c"] && s.along(b[1]).map(\.title) == ["b"] && s.chosen.count == 2)
+    var unsaved = b[0]; unsaved.id = "live"; unsaved.url = nil; #expect(s.along(unsaved).isEmpty)         // no file to give yet
+    #expect(dragImage(readBook(m.files[0])).size.width == 84 && dragImage(b[1]).size.width == 64)              // the cover, or the icon until it is read
+    #expect(openable([dir, dir.appending(path: "책.EPUB"), m.files[0].url]).count == 2)                         // folders and EPUBs, not PDFs
+}
+
 @MainActor @Test func aPDFShowsItsOwnContents() throws {
     let dir = try folder(), u = dir.appending(path: "내 책.pdf"), d = PDFDocument()
     for n in 0..<6 { let i = NSImage(size: NSSize(width: 40, height: 60)); i.lockFocus(); NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 40, height: 60).fill(); i.unlockFocus(); d.insert(try #require(PDFPage(image: i)), at: n) }
