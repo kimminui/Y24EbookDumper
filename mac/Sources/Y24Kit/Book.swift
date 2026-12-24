@@ -72,9 +72,17 @@ public struct Book: Identifiable, Sendable, Equatable {
         }
     }
 
+    /// Whether the book has a table of contents that tells its chapters from the pages between them.
+    public var hasContents: Bool { items.contains { $0.group == "document" && $0.depth != nil } }
+    /// The entry of the contents a page belongs to: its own, or else the last one before it.
+    func entry(of item: BookItem) -> BookItem? {
+        guard item.group == "document", item.depth == nil, hasContents else { return item }
+        return chapters.prefix { $0.path != item.path }.last { $0.depth != nil }
+    }
+
     /// Some books give every chapter the same title, which is then no help in telling them apart.
     public var chaptersShareTitles: Bool {
-        let c = items.filter { $0.group == "document" }
+        let all = items.filter { $0.group == "document" }, c = hasContents ? all.filter { $0.depth != nil } : all
         if c.contains(where: { ($0.depth ?? 0) > 0 }) { return false }              // a grid of numbers would hide the parts and chapters
         return c.count > 5 && Set(c.map { $0.label ?? "" }).count * 2 < c.count
     }
@@ -85,7 +93,7 @@ public struct Book: Identifiable, Sendable, Equatable {
         case "document":
             return chaptersShareTitles ? "본문" : chapterTitle(item)
         case "package": return (item.path as NSString).lastPathComponent
-        case "navigation": return "목차"
+        case "navigation": return "목차 파일"
         default: return "\(groupNames[item.group] ?? "기타") \(place())"
         }
     }
@@ -94,7 +102,8 @@ public struct Book: Identifiable, Sendable, Equatable {
     public var opening: BookItem? {
         let c = chapters
         if isLive { return c.last(where: \.loaded) ?? c.first }
-        return c.first { ($0.size ?? 0) > 4000 && $0.loaded } ?? c.first(where: \.loaded) ?? c.first
+        let l = hasContents ? c.filter { $0.depth != nil } : c
+        return l.first { ($0.size ?? 0) > 4000 && $0.loaded } ?? l.first(where: \.loaded) ?? c.first(where: \.loaded) ?? c.first
     }
 }
 
@@ -104,8 +113,8 @@ func chapterTitle(_ item: BookItem) -> String {
     return label.isEmpty || label.wholeMatch(of: /본문 \d+/) != nil ? "제목 없음" : label
 }
 
-let groupOrder = ["document", "image", "stylesheet", "font", "navigation", "package", "unmapped", "other"]
-let groupNames = ["document": "본문", "image": "이미지", "stylesheet": "스타일", "font": "글꼴", "navigation": "목차", "package": "패키지", "unmapped": "미확인", "other": "기타"]
+let groupOrder = ["document", "unlisted", "image", "stylesheet", "font", "navigation", "package", "unmapped", "other"]
+let groupNames = ["document": "본문", "image": "이미지", "stylesheet": "스타일", "font": "글꼴", "unlisted": "목차에 없는 쪽", "navigation": "목차 파일", "package": "패키지", "unmapped": "미확인", "other": "기타"]
 
 // MARK: reading saved files
 
@@ -173,9 +182,13 @@ func epubContents(_ zip: Zip) throws -> EpubContents {
     }
     if let nav = properties.first(where: { $0.value.split(separator: " ").contains("nav") })?.key, let d = try? xml(nav) {
         for a in nodes(d, "//*[local-name()='nav']//*[local-name()='a'][@href]") {
-            guard let li = nodes(a, "ancestor::*[local-name()='li'][1]").first else { continue }
+            let kind = nodes(a, "ancestor::*[local-name()='nav'][1]").first?.attributes?.first { $0.localName == "type" }?.stringValue ?? "toc"
+            guard kind.contains("toc"), let li = nodes(a, "ancestor::*[local-name()='li'][1]").first else { continue }
             name(a.stringValue, value(a, "href"), li, within: "li", in: nav)
         }
+        // Earlier versions of the core listed every page, those without an entry under a number or the book's title.
+        let titled = labels.count { $0.value == out.title }                 // one chapter may well be named like the book
+        for (p, l) in labels where l.wholeMatch(of: /본문 \d+/) != nil || titled > 1 && l == out.title { depths[p] = nil }
     }
     if labels.isEmpty, let ncx = media.first(where: { $0.value == "application/x-dtbncx+xml" })?.key, let d = try? xml(ncx) {
         for p in nodes(d, "//*[local-name()='navPoint']") {

@@ -62,10 +62,20 @@ private let files = [
     let b = try book(["OEBPS/nav.xhtml": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><nav><ol>\(toc)</ol></nav></body></html>"], #"<item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#)
     #expect(b.chapters.map(\.depth) == [nil, 0, 1, 2, nil, 2, 1, 0] && !b.chaptersShareTitles)
     let s = Shelf(model: AppModel(output: URL(filePath: "/nowhere"), captures: URL(filePath: "/nowhere")))
-    #expect(s.groups(b).first?.rows.map(\.depth) == [0, 0, 1, 2, 2, 2, 1, 0])            // an unlisted page goes with the one before it
+    #expect(s.groups(b).prefix(2).map(\.name) == ["목차", "목차에 없는 쪽"] && s.groups(b)[0].isOpen && !s.groups(b)[1].isOpen)
+    #expect(s.groups(b)[0].rows.map(\.name) == ["1부", "1장", "1.1", "1.2", "2장", "부록"] && s.groups(b)[0].rows.map(\.depth) == [0, 1, 2, 2, 1, 0])
+    #expect(s.groups(b)[1].rows.map(\.number) == [1, 5])
+    #expect(b.entry(of: b.chapters[4])?.label == "1.1" && b.entry(of: b.chapters[0]) == nil && b.entry(of: b.chapters[5])?.label == "1.2")
+    #expect(b.opening?.label == "1부")
     s.query = "1.2"; #expect(s.groups(b).first?.rows.map(\.depth) == [2])
     let old = try book(["OEBPS/toc.ncx": "<ncx><navMap>\(points)</navMap></ncx>"], #"<item id="n" href="toc.ncx" media-type="application/x-dtbncx+xml"/>"#)
     #expect(old.chapters.prefix(3).map(\.depth) == [nil, 0, 1])
+
+    // Files of earlier versions list every page, and landmarks and page numbers are no contents.
+    let flat = "<nav><ol>\(link(1, "본문 1"))\(link(2, "본문 2"))\(link(3, "첫 장"))</ol></nav><nav xmlns:epub=\"http://www.idpf.org/2007/ops\" epub:type=\"landmarks\"><ol>\(link(4, "표지"))</ol></nav>"
+    let early = try book(["OEBPS/nav.xhtml": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>\(flat)</body></html>"], #"<item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#)
+    s.query = ""; #expect(s.groups(early)[0].rows.map(\.name) == ["첫 장"] && s.groups(early)[1].rows.count == 7)
+    #expect(s.groups(early)[1].rows.map(\.number) == [1, 2, 4, 5, 6, 7, 8])
 }
 
 @MainActor @Test func aBookShortOfPicturesDoesNotLookWhole() async throws {

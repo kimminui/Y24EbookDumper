@@ -142,11 +142,10 @@ class EpubTests(unittest.TestCase):
                 spine = ET.fromstring(archive.read("OEBPS/content.opf")).xpath('//*[local-name()="itemref"]')
             found = tree(nav.xpath('//*[local-name()="nav"][1]/*[local-name()="ol"]')[0])
             page = "Text/capture-000{}.xhtml".format
-            self.assertEqual(found[:2], [
+            self.assertEqual(found, [
                 ("Part one", page(1), [("Chapter one", page(2), [("Section", page(2) + "#s", [])])]),
                 ("Part two", None, [("Chapter two", page(3), [])])])     # its own page is missing, its chapter is not
-            self.assertEqual([entry[1] for entry in found[2:]], [page(4)])  # may be one of the missing ones
-            self.assertEqual(len(spine), 4)
+            self.assertEqual(len(spine), 4)     # the stray page is no entry of the contents, but still in the book
 
     def test_partial_snapshot_reports_missing_resources_without_fabricating_text(self):
         with tempfile.TemporaryDirectory() as directory:

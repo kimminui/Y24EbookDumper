@@ -403,10 +403,8 @@ def build_epub(capture_dir, output_dir, records=None, book_root=None):
 
     for nav_map in navigation[0]["root"].xpath('//*[local-name()="navMap"]') if navigation else []:
         ol.extend(_toc_items(nav_map, link))
-    # Pages the original leaves out of its contents stay out. But when some entries found no page,
-    # an unidentified page may be one of them, so it must remain within reach.
-    loose = [doc for doc in documents if doc["path"] not in original_paths] if missing_nav else []
-    for doc in loose if len(ol) else documents:
+    # Pages the original leaves out of its contents stay out; they keep their place in the reading order.
+    for doc in [] if len(ol) else documents:
         li = ET.SubElement(ol, "{" + XHTML + "}li")
         ET.SubElement(li, "{" + XHTML + "}a", href=doc["path"]).text = doc["label"]
     if cover_page:

@@ -144,11 +144,11 @@ import PDFKit
     func groups(_ b: Book) -> [Group] {
         let q = query.trimmingCharacters(in: .whitespaces)
         return groupOrder.compactMap { key in
-            let all = b.sorted(key)
+            let listed = b.hasContents, all = !listed ? b.sorted(key) : key == "document" ? b.chapters.filter { $0.depth != nil }
+                : key == "unlisted" ? b.chapters.filter { $0.depth == nil } : b.sorted(key)
             guard !all.isEmpty else { return nil }
-            let label = groupNames[key] ?? key, same = b.chaptersShareTitles
-            var depth = 0                                    // a page the contents do not list goes with the one before it
-            var rows = all.enumerated().map { n, i in depth = i.depth ?? depth; return Row(item: i, number: i.order ?? n + 1, name: rowName(b, i, n, same), depth: depth) }
+            let label = listed && key == "document" ? "목차" : groupNames[key] ?? key, same = b.chaptersShareTitles
+            var rows = all.enumerated().map { n, i in Row(item: i, number: i.order ?? n + 1, name: rowName(b, i, n, same), depth: i.depth ?? 0) }
             if !q.isEmpty { rows = rows.filter { r in [r.name, "\(label) \(r.number)", r.item.path, r.item.media_type ?? "", stateName(r.item)].contains { $0.localizedCaseInsensitiveContains(q) } } }
             if lackingOnly { rows = rows.filter { !$0.item.loaded } }
             guard !rows.isEmpty else { return nil }
@@ -179,7 +179,7 @@ import PDFKit
         guard let i = shown(b) else { return "" }
         let name = b.name(of: i), n = i.order ?? (b.sorted(i.group).firstIndex(of: i) ?? 0) + 1
         if i.group == "image" { return name }
-        return name == "본문" || name == "제목 없음" ? "본문 \(n)" : "\(n)  \(name)"
+        return name == "본문" || name == "제목 없음" ? "본문 \(n)" : b.hasContents ? name : "\(n)  \(name)"
     }
 
     // MARK: a PDF's own table of contents

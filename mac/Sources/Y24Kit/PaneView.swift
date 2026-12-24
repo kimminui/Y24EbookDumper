@@ -168,7 +168,9 @@ struct Picture: View {
 struct Parts: View {
     let book: Book, shelf: Shelf
     var body: some View {
-        let groups = shelf.groups(book), on = shelf.pickedItem(book)?.path, nested = book.items.contains { ($0.depth ?? 0) > 0 }
+        let groups = shelf.groups(book), picked = shelf.pickedItem(book), nested = book.items.contains { ($0.depth ?? 0) > 0 }
+        // A page between two entries is shown under the one before it, unless its own row is in sight.
+        let on = groups.contains { $0.id == "unlisted" && $0.isOpen } ? picked?.path : picked.flatMap(book.entry)?.path
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -184,7 +186,7 @@ struct Parts: View {
                         }.buttonStyle(Line())
                         if g.isOpen {
                             if g.id == "document", book.chaptersShareTitles { numbers(g.rows, on) }
-                            else { ForEach(g.rows) { row($0, on == $0.id, chapter: g.id == "document", nested: nested && g.id == "document").id($0.id) } }
+                            else { ForEach(g.rows) { row($0, on == $0.id, numbered: g.id == "unlisted" || g.id == "document" && !book.hasContents, nested: nested && g.id == "document").id($0.id) } }
                         }
                     }
                 }.padding(.horizontal, 10).padding(.bottom, 16)
@@ -194,11 +196,11 @@ struct Parts: View {
         }.frame(maxHeight: .infinity)
     }
 
-    func row(_ r: Shelf.Row, _ on: Bool, chapter: Bool, nested: Bool) -> some View {
+    func row(_ r: Shelf.Row, _ on: Bool, numbered: Bool, nested: Bool) -> some View {
         let s = r.item.status, quiet = s == "pending" && !on, bad = !["loaded", "loading", "pending"].contains(s)
         return Button { shelf.pick(r.item) } label: {
             HStack(spacing: 0) {
-                Text(chapter ? "\(r.number)" : "").font(.system(size: 12)).foregroundStyle(on ? Ink.text : Ink.sub).monospacedDigit().frame(width: 26, alignment: .leading)
+                Text(numbered ? "\(r.number)" : "").font(.system(size: 12)).foregroundStyle(on ? Ink.text : Ink.sub).monospacedDigit().frame(width: 26, alignment: .leading)
                 Text(r.name).fontWeight(nested && r.item.depth == 0 ? .semibold : .regular).lineLimit(1).padding(.leading, CGFloat(min(r.depth, 4)) * 14).foregroundStyle(quiet ? Ink.sub : Ink.text)
                 Spacer(minLength: 8)
                 Text(r.item.loaded ? sizeName(r.item.size) : stateName(r.item)).font(.system(size: 12)).foregroundStyle(bad ? Ink.bad : on || s == "loading" ? Ink.text : Ink.sub).monospacedDigit()
